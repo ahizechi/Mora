@@ -3,6 +3,8 @@
 **Change your stream delay while you're live, and send one stream to every platform at once.**
 Free for Windows.
 
+[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fahizechi%2FMora%2Fbadges%2Fdownloads.json)](https://github.com/ahizechi/Mora/releases)
+
 Mora sits between OBS and your streaming platforms. OBS sends one stream to Mora on your PC,
 Mora holds it for as long as you choose, then sends it on to Twitch, YouTube, TikTok, Kick or
 any RTMP server. You can add, change or remove the delay at any time without stopping your

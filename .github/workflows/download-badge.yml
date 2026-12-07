@@ -1,0 +1,51 @@
+name: download-badge
+
+# Counts downloads of the setup.exe installer across every release and saves the total as
+# downloads.json on the badges branch, which the README's Downloads badge reads.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: download-badge
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Count downloads and update the badge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_PATTERN: '^Mora_[0-9.]+_x64-setup\.exe$'
+        run: |
+          set -euo pipefail
+          total=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[].assets[] | select(.name | test(env.ASSET_PATTERN)) | .download_count] | add // 0' |
+            awk '{ s += $1 } END { print s + 0 }')
+          # Shown like 136, 1.2k or 3.4M, rounded down so the badge never overstates.
+          message=$(awk -v n="$total" 'BEGIN {
+            if (n < 1000) { printf "%d", n }
+            else if (n < 1000000) { s = sprintf("%.1f", int(n / 100) / 10); sub(/\.0$/, "", s); printf "%sk", s }
+            else { s = sprintf("%.1f", int(n / 100000) / 10); sub(/\.0$/, "", s); printf "%sM", s }
+          }')
+          echo "Installer downloads: $total ($message)"
+
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init -q -b badges badge && cd badge
+          git config user.name "github-actions[bot]"
+          git config user.email "41898273+github-actions[bot]@users.noreply.github.com"
+          git config http.https://github.com/.extraheader "$auth"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if git fetch -q --depth 1 origin badges; then git checkout -q -B badges FETCH_HEAD; fi
+          printf '{"schemaVersion":1,"label":"Downloads","message":"%s","color":"brightgreen"}\n' "$message" > downloads.json
+          git add downloads.json
+          if git diff --cached --quiet; then echo "Badge unchanged."; exit 0; fi
+          git commit -q -m "chore: update installer downloads to $total"
+          git push -q origin HEAD:badges
