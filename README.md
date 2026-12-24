@@ -1,7 +1,7 @@
 # Mora
 
 **Change your stream delay while you're live, and send one stream to every platform at once.**
-Free for Windows.
+Free and open source, for Windows.
 
 [![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fahizechi%2FMora%2Fbadges%2Fdownloads.json)](https://github.com/ahizechi/Mora/releases)
 
@@ -146,11 +146,48 @@ it as `setup-guide.html`.
 Mora is free. If you'd like to support it, **Settings → General** shows an optional Solana
 (SOL) donation address.
 
-## Usage and privacy
+## Build it yourself
 
-Mora is free proprietary software for your own broadcasting use. No account, subscription or
-licence key is required. Share the [official download link](https://github.com/ahizechi/Mora/releases/latest)
-with others; redistribution and modification of Mora itself are restricted by the [licence](LICENSE).
-Third-party components keep their own [licences and notices](THIRD-PARTY-NOTICES.txt).
+You don't need this to use Mora: the [download](https://github.com/ahizechi/Mora/releases/latest)
+is ready to install. To build it from the source here, you need Windows 10 or 11, 64-bit, and:
+
+- [Rust](https://rustup.rs), stable, with the default MSVC toolchain.
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+  **Desktop development with C++**.
+- Tauri's command line tool: `cargo install tauri-cli --version "^2" --locked`
+
+Then:
+
+```powershell
+git clone https://github.com/ahizechi/Mora.git
+cd Mora
+cargo tauri build
+```
+
+The app is `target\release\mora.exe`, and its installer is in `target\release\bundle\nsis`.
+Run the tests with `cargo test --workspace`.
+
+- The code here can be ahead of the latest release. [CHANGELOG.md](CHANGELOG.md) lists what has
+  changed since.
+- Your build uses the same settings and saved keys as an installed Mora, and updates itself to the
+  official releases.
+- Twitch badge sign-in needs a Client ID from your own
+  [Twitch application](https://dev.twitch.tv/console/apps). Set `MORA_TWITCH_CLIENT_ID` to it
+  before you build, or leave it out and the rest of Mora works as normal.
+
+| Folder | What's in it |
+| --- | --- |
+| `crates/core` | The delay engine |
+| `crates/relay` | Receiving from OBS and sending to each platform |
+| `src-tauri` | The Windows app: chat, overlays, shortcuts, updates |
+| `ui` | The window you see |
+| `guide` | The setup guide, in each language |
+| `vendor` | Two libraries with small fixes, described in each `MORA-PATCH.txt` |
+
+## Licence and privacy
+
+Mora is free software under the [GNU GPL v3](LICENSE). You can use, change and share it. If you
+share a changed version, share its source under the same licence too. Third-party components keep
+their own [licences and notices](THIRD-PARTY-NOTICES.txt).
 
 See the [privacy notice](PRIVACY.md) for local storage, platform connections, updates and support reports.

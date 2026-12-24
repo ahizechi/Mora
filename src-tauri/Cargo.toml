@@ -1,0 +1,109 @@
+[package]
+name = "streamshift-app"
+description = "Mora desktop app: Tauri shell hosting the relay + webview control panel."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mora"
+path = "src/main.rs"
+
+[features]
+default = ["streamlabs-tiktok"]
+# TikTok LIVE through Streamlabs uses its undocumented desktop sign-in and API, which can
+# change or stop working. Build with --no-default-features for TikTok by stream key only.
+streamlabs-tiktok = []
+# A side-by-side copy named "Mora Preview" (src/flavour.rs); build it with
+# `cargo tauri build --features preview --config src-tauri/tauri.preview.conf.json`.
+preview = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tokio = { workspace = true, features = ["test-util"] }
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[dependencies]
+# tray-icon: Settings → General → Window → "Keep running in the tray" (tray-icon and muda,
+# MIT OR Apache-2.0, both in THIRD-PARTY-NOTICES.txt).
+tauri = { version = "2", features = ["tray-icon"] }
+# Updates are signed raw NSIS installers. Archive extraction is unnecessary on Windows.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The read-only delay overlay OBS points a browser source at (src/overlay.rs). hyper/tower
+# are already in the tree via Tauri, so this is a handful of marginal crates. Default
+# features off: no TLS, no multipart, no tracing layer - one loopback page and one JSON route.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+# Base "sync" comes from the workspace; the overlay server adds the runtime bits it needs to
+# own a listener (Cargo unions features). The rest of the runtime arrives via the relay.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+streamshift-core = { workspace = true }
+streamshift-relay = { workspace = true }
+keyring = { version = "3", features = ["windows-native"] }
+# HTTPS for audience data, Twitch badge sign-in, Streamlabs and, indirectly,
+# the same TLS stack tauri-plugin-updater uses. Default features off and `rustls-no-provider`
+# (rustls + the platform cert verifier, no bundled crypto provider), with the ring provider
+# installed once at startup - see main.rs. reqwest's full `rustls` feature would instead pull in
+# aws-lc-rs, a C/NASM build dependency, which is deliberately avoided.
+# YouTube parameters are encoded by reqwest query support.
+reqwest = { version = "0.13", default-features = false, features = [
+  "json",
+  "query",
+  "form",
+  "multipart",
+  "rustls-no-provider",
+] }
+# Install the process-wide rustls crypto provider (ring) that `rustls-no-provider` leaves to us.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# SHA-256 for PKCE (Streamlabs sign-in) and obs-websocket authentication.
+sha2 = "0.10"
+# Kick subscriber badge images become data: URIs (src/audience/identity.rs).
+base64 = "0.22"
+
+# ── audience chat transport ──
+# Public Twitch IRC, Kick, TikTok (Euler) and Aitum use this client. `rustls-tls-native-roots` reuses
+# the rustls already in the tree and trusts the Windows certificate store - no second TLS
+# implementation, and no bundled root list to go stale.
+tokio-tungstenite = { version = "0.30", features = [
+  "rustls-tls-native-roots",
+] }
+# `StreamExt`/`SinkExt` for the WebSocket readers. Already in the tree via axum and reqwest, so
+# declaring it adds no crate - it mirrors axum's own dependency spec.
+futures-util = { version = "0.3", default-features = false, features = [
+  "alloc",
+] }
+tauri-plugin-notification = "=2.4.0"
+# QR code for the Donate row (Settings → General). Encoder only: no image or SVG renderer;
+# the panel draws the modules itself.
+qrcode = { version = "0.15", default-features = false }
+
+# Low-level keyboard hook (WH_KEYBOARD_LL) for global shortcuts that work with any
+# key/combo and keep firing under fullscreen games (unlike RegisterHotKey); plus the
+# registry read for Windows build diagnostics (winreg).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_LibraryLoader",
+  # Process snapshots: whether OBS is running (audience.rs).
+  "Win32_System_Diagnostics_ToolHelp",
+  # The single-instance mutex, and the process check before focusing the first copy's window.
+  "Win32_System_Threading",
+  "Win32_Security",
+  # ShellExecuteW, to hand a sign-in URL to the default browser without a shell (RFC 8252
+  # forbids an embedded webview for third-party sign-in).
+  "Win32_UI_Shell",
+  "Win32_Media_Audio",
+] }
+# Read Windows version metadata for sanitised support diagnostics.
+winreg = "0.55"

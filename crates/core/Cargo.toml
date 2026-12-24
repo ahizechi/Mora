@@ -1,0 +1,18 @@
+[package]
+name = "streamshift-core"
+description = "Pure, I/O-free core logic for Mora: FLV/RTMP tag parsing, ring buffer, per-track timestamp rewrite, and delay/pacing math."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# The core is deliberately dependency-free and safe: all the invariant-critical
+# logic (timestamps, buffer, parsing) is std-only so it builds and tests fast and
+# offline, and cannot reach for `unsafe`.
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+
+[dev-dependencies]

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Mora is proprietary software (see [LICENSE](LICENSE)). Its distributed binaries are built
+Mora is licensed under the GNU GPL v3 (see [LICENSE](LICENSE)). Its distributed binaries are built
 with, and statically link, third-party open-source components that remain licensed under
 their own terms. This file provides the attribution those licenses require.
 
@@ -50,13 +50,10 @@ The **full license text** of every component follows in two sections:
   from its own `Cargo.toml`, and the canonical text of the license it declares appears in
   the grouped section above.
 
-`LicenseRef-Proprietary` is Mora itself (see LICENSE) and is not reproduced here.
+`GPL-3.0-only` is Mora itself (see LICENSE) and is not reproduced here.
 
-> **Note for maintainers / legal review.** The grouped texts below were assembled
-> mechanically from the crates' own shipped license files in the local Cargo registry
-> cache. They have **not** yet been reviewed by counsel. Before a commercial release,
-> have this file (and [LICENSE](LICENSE)) reviewed, and consider generating it with a
-> dedicated tool such as `cargo-about` so it regenerates deterministically in CI.
+The grouped texts below were assembled mechanically from the crates' own shipped license
+files.
 
 ## Geist and Geist Mono
 
@@ -229,6 +226,7 @@ Upstream: <https://github.com/vercel/geist-font>.
 - ppv-lite86 v0.2.21 — MIT OR Apache-2.0
 - precomputed-hash v0.1.1 — MIT
 - proc-macro2 v1.0.107 — MIT OR Apache-2.0
+- qrcode v0.15.0 — MIT OR Apache-2.0
 - quick-xml v0.41.0 — MIT
 - quote v1.0.47 — MIT OR Apache-2.0
 - rand v0.10.2 — MIT OR Apache-2.0
@@ -266,7 +264,7 @@ Upstream: <https://github.com/vercel/geist-font>.
 - serde_core v1.0.229 — MIT OR Apache-2.0
 - serde_derive v1.0.229 (proc-macro) — MIT OR Apache-2.0
 - serde_derive_internals v0.29.1 — MIT OR Apache-2.0
-- serde_json v1.0.151 — MIT OR Apache-2.0
+- serde_json v1.0.157 — MIT OR Apache-2.0
 - serde_path_to_error v0.1.20 — MIT OR Apache-2.0
 - serde_repr v0.1.21 (proc-macro) — MIT OR Apache-2.0
 - serde_spanned v1.1.1 — MIT OR Apache-2.0
@@ -336,6 +334,7 @@ Upstream: <https://github.com/vercel/geist-font>.
 - tracing-log v0.2.0 — MIT
 - tracing-subscriber v0.3.23 — MIT
 - tracing-serde v0.2.0 — MIT
+- tray-icon v0.24.1 — MIT OR Apache-2.0
 - try-lock v0.2.5 — MIT
 - tungstenite v0.30.0 — MIT OR Apache-2.0
 - typeid v1.0.3 — MIT OR Apache-2.0
@@ -448,9 +447,9 @@ The blocks below reproduce, verbatim, the license file(s) each component ships i
 published crate. Components whose license text is byte-identical are grouped under a single
 block; the "Applies to" line names every component that block covers.
 
-### License text 1 — file(s): LICENSE-APACHE (58 components)
+### License text 1 — file(s): LICENSE-APACHE (59 components)
 
-Applies to: atomic-waker v1.1.2, base64 v0.22.1, bitflags v1.3.2, bitflags v2.13.1, camino v1.2.4, cfg-if v1.0.4, crossbeam-channel v0.5.16, crossbeam-utils v0.8.22, displaydoc v0.2.6 (proc-macro), equivalent v1.0.2, fastrand v2.5.0, flate2 v1.1.9, fnv v1.0.7, form_urlencoded v1.2.3, glob v0.3.4, hashbrown v0.12.3, hashbrown v0.17.1, heck v0.5.0, html5ever v0.38.0, httparse v1.10.1, hyper-rustls v0.27.9, idna v1.1.0, idna_adapter v1.2.2, indexmap v1.9.3, indexmap v2.14.0, lazy_static v1.5.0, lock_api v0.4.14, log v0.4.33, markup5ever v0.38.0, mime v0.3.17, muda v0.19.3, once_cell v1.21.4, parking_lot v0.12.5, parking_lot_core v0.9.12, percent-encoding v2.3.2, png v0.17.16, regex v1.13.1, regex-automata v0.4.16, regex-syntax v0.8.11, rustls v0.23.46, scopeguard v1.2.0, serde_with v3.21.0, serde_with_macros v3.21.0 (proc-macro), servo_arc v0.4.3, smallvec v1.15.2, socket2 v0.5.10, socket2 v0.6.5, stable_deref_trait v1.2.1, string_cache v0.9.0, tempfile v3.27.0, tendril v0.5.1, thread_local v1.1.10, unicode-segmentation v1.13.3, url v2.5.9, uuid v1.24.0, web_atoms v0.2.5, window-vibrancy v0.6.0, wry v0.55.1
+Applies to: atomic-waker v1.1.2, base64 v0.22.1, bitflags v1.3.2, bitflags v2.13.1, camino v1.2.4, cfg-if v1.0.4, crossbeam-channel v0.5.16, crossbeam-utils v0.8.22, displaydoc v0.2.6 (proc-macro), equivalent v1.0.2, fastrand v2.5.0, flate2 v1.1.9, fnv v1.0.7, form_urlencoded v1.2.3, glob v0.3.4, hashbrown v0.12.3, hashbrown v0.17.1, heck v0.5.0, html5ever v0.38.0, httparse v1.10.1, hyper-rustls v0.27.9, idna v1.1.0, idna_adapter v1.2.2, indexmap v1.9.3, indexmap v2.14.0, lazy_static v1.5.0, lock_api v0.4.14, log v0.4.33, markup5ever v0.38.0, mime v0.3.17, muda v0.19.3, once_cell v1.21.4, parking_lot v0.12.5, parking_lot_core v0.9.12, percent-encoding v2.3.2, png v0.17.16, regex v1.13.1, regex-automata v0.4.16, regex-syntax v0.8.11, rustls v0.23.46, scopeguard v1.2.0, serde_with v3.21.0, serde_with_macros v3.21.0 (proc-macro), servo_arc v0.4.3, smallvec v1.15.2, socket2 v0.5.10, socket2 v0.6.5, stable_deref_trait v1.2.1, string_cache v0.9.0, tempfile v3.27.0, tendril v0.5.1, thread_local v1.1.10, tray-icon v0.24.1, unicode-segmentation v1.13.3, url v2.5.9, uuid v1.24.0, web_atoms v0.2.5, window-vibrancy v0.6.0, wry v0.55.1
 
 ```text
                               Apache License
@@ -659,7 +658,7 @@ limitations under the License.
 
 ### License text 2 — file(s): LICENSE-MIT (35 components)
 
-Applies to: adler2 v2.0.1, anyhow v1.0.104, atomic-waker v1.1.2, camino v1.2.4, cargo-platform v0.1.9, cargo_metadata v0.19.2, displaydoc v0.2.6 (proc-macro), dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, fastrand v2.5.0, itoa v1.0.18, once_cell v1.21.4, pin-project-lite v0.2.17, proc-macro2 v1.0.107, quote v1.0.47, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.151, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), servo_arc v0.4.3, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, zmij v1.0.23
+Applies to: adler2 v2.0.1, anyhow v1.0.104, atomic-waker v1.1.2, camino v1.2.4, cargo-platform v0.1.9, cargo_metadata v0.19.2, displaydoc v0.2.6 (proc-macro), dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, fastrand v2.5.0, itoa v1.0.18, once_cell v1.21.4, pin-project-lite v0.2.17, proc-macro2 v1.0.107, quote v1.0.47, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.157, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), servo_arc v0.4.3, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, zmij v1.0.23
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -690,7 +689,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text 3 — file(s): LICENSE-APACHE (28 components)
 
-Applies to: anyhow v1.0.104, dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, itoa v1.0.18, libc v0.2.189, proc-macro2 v1.0.107, quote v1.0.47, ryu v1.0.23, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.151, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), serde_urlencoded v0.7.1, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, utf8parse v0.2.2
+Applies to: anyhow v1.0.104, dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, itoa v1.0.18, libc v0.2.189, proc-macro2 v1.0.107, quote v1.0.47, ryu v1.0.23, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.157, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), serde_urlencoded v0.7.1, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, utf8parse v0.2.2
 
 ```text
                               Apache License
@@ -7115,9 +7114,9 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-### License text 94 — file(s): LICENSE-MIT (1 component)
+### License text 94 — file(s): LICENSE-MIT (2 components)
 
-Applies to: muda v0.19.3
+Applies to: muda v0.19.3, tray-icon v0.24.1
 
 ```text
 MIT License
@@ -15325,9 +15324,14 @@ THE SOFTWARE.
 ```
 
 
+Simple Icons — bundled SVG path data in ui/chat-presentation.js
+Source: https://github.com/simple-icons/simple-icons
+Icons: kick, tiktok, twitch, youtube. Released under CC0 1.0 Universal. The marks are trademarks of their owners and
+identify the services Mora connects to.
+
 Lucide 0.468.0 — bundled SVG path data in ui/icons.js and ui/styles.css
 Source: https://github.com/lucide-icons/lucide/tree/0.468.0
-Icons: arrow-up-right, check, chevron-down (styles.css select caret), chevron-right, inbox, monitor, radio, smartphone.
+Icons: arrow-up-right, check, chevron-down (styles.css select caret), chevron-left, chevron-right, info, minus, monitor, plus, radio, scissors, smartphone, timer, triangle-alert, x.
 
 ISC License
 
@@ -15344,3 +15348,29 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+### License text 199 — file(s): LICENSE.spdx (1 component)
+
+Applies to: tray-icon v0.24.1
+
+```text
+SPDXVersion: SPDX-2.1
+DataLicense: CC0-1.0
+PackageName: tray-icon
+DataFormat: SPDXRef-1
+PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
+PackageHomePage: https://tauri.app
+PackageLicenseDeclared: Apache-2.0
+PackageLicenseDeclared: MIT
+PackageCopyrightText: 2020-2022, The Tauri Programme in the Commons Conservancy
+PackageSummary: <text>Create tray icons for desktop applications.
+                </text>
+PackageComment: <text>The package includes the following libraries; see
+Relationship information.
+                </text>
+Created: 2022-12-05T09:00:00Z
+PackageDownloadLocation: git://github.com/tauri-apps/tray-icon
+PackageDownloadLocation: git+https://github.com/tauri-apps/tray-icon.git
+PackageDownloadLocation: git+ssh://github.com/tauri-apps/tray-icon.git
+Creator: Person: Daniel Thompson-Yvetot
+```

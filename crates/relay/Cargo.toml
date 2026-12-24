@@ -1,0 +1,53 @@
+[package]
+name = "streamshift-relay"
+description = "Mora relay: FLV/RTMP I/O and the CLI that drives the core delay engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+name = "streamshift_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "streamshift"
+path = "src/main.rs"
+
+[dependencies]
+streamshift-core = { workspace = true }
+clap = { version = "4", features = ["derive", "env"] }
+anyhow = "1"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# Base "sync" feature comes from the workspace; these are the relay-only additions Cargo
+# unions on top (the full server runtime: multi-thread, net I/O, signals, timers).
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "signal"] }
+rml_rtmp = "0.8"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
+# The offline CLI commits a finished transform beside the selected output and rejects input aliases.
+same-file = "1"
+tempfile = "3"
+# TCP keepalive on the egress socket: detect a peer that stops ACKing (half-dead
+# connection) rather than waiting on the OS default keepalive (~2 h). TCP_NODELAY is on
+# tokio's TcpStream directly; keepalive tuning is not, hence socket2.
+socket2 = { version = "0.5", features = ["all"] }
+# RTMPS egress (rtmps://). `default-features = false` + "ring" on purpose: rustls' default
+# provider is aws-lc-rs, which needs a C/asm toolchain at build time - and the app crate
+# already resolves this same ring-backed rustls stack through reqwest, so naming ring keeps
+# the whole workspace on one crypto backend instead of linking two.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# Validate destination certificates against the *Windows* certificate stores (enterprise
+# roots and revocation included) rather than a webpki-roots snapshot compiled into Mora,
+# which would go stale between releases and ignore machine policy.
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+# Mints a throwaway CA + leaf in-process for the RTMPS tests. Test-only, so no certificate
+# or private key is ever written to disk or checked in.
+rcgen = "0.13"

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a1b22"/><stop offset="1" stop-color="#0a0b0f"/></linearGradient>
+  <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="330" y1="200" x2="600" y2="1020"><stop offset="0" stop-color="#3fa4ff"/><stop offset="0.55" stop-color="#5b66ff"/><stop offset="1" stop-color="#7c3cff"/></linearGradient>
+  <radialGradient id="hi" gradientUnits="userSpaceOnUse" cx="400" cy="330" r="520"><stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/><stop offset="0.55" stop-color="#ffffff" stop-opacity="0.06"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+  <radialGradient id="shade" gradientUnits="userSpaceOnUse" cx="900" cy="1060" r="620"><stop offset="0" stop-color="#2a0a6e" stop-opacity="0.45"/><stop offset="1" stop-color="#2a0a6e" stop-opacity="0"/></radialGradient>
+  <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="620"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+  <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="22"/></filter>
+  <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="3"/></filter>
+  <clipPath id="tile"><path d="M 656 0 c 128.8121 0 193.2181 0 242.4178 25.0685 a 230.0000 230.0000 0 0 1 100.5137 100.5137 c 25.0685 49.1997 25.0685 113.6057 25.0685 242.4178 L 1024 656 c 0 128.8121 0 193.2181 -25.0685 242.4178 a 230.0000 230.0000 0 0 1 -100.5137 100.5137 c -49.1997 25.0685 -113.6057 25.0685 -242.4178 25.0685 L 368 1024 c -128.8121 0 -193.2181 0 -242.4178 -25.0685 a 230.0000 230.0000 0 0 1 -100.5137 -100.5137 c -25.0685 -49.1997 -25.0685 -113.6057 -25.0685 -242.4178 L 0 368 c 0 -128.8121 0 -193.2181 25.0685 -242.4178 a 230.0000 230.0000 0 0 1 100.5137 -100.5137 c 49.1997 -25.0685 113.6057 -25.0685 242.4178 -25.0685 Z"/></clipPath>
+  <clipPath id="blobClip"><ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)"/></clipPath></defs>
+<path d="M 656 0 c 128.8121 0 193.2181 0 242.4178 25.0685 a 230.0000 230.0000 0 0 1 100.5137 100.5137 c 25.0685 49.1997 25.0685 113.6057 25.0685 242.4178 L 1024 656 c 0 128.8121 0 193.2181 -25.0685 242.4178 a 230.0000 230.0000 0 0 1 -100.5137 100.5137 c -49.1997 25.0685 -113.6057 25.0685 -242.4178 25.0685 L 368 1024 c -128.8121 0 -193.2181 0 -242.4178 -25.0685 a 230.0000 230.0000 0 0 1 -100.5137 -100.5137 c -25.0685 -49.1997 -25.0685 -113.6057 -25.0685 -242.4178 L 0 368 c 0 -128.8121 0 -193.2181 25.0685 -242.4178 a 230.0000 230.0000 0 0 1 100.5137 -100.5137 c 49.1997 -25.0685 113.6057 -25.0685 242.4178 -25.0685 Z" fill="url(#bg)"/>
+<g clip-path="url(#tile)">
+  <g filter="url(#glow)" opacity="0.45"><ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)" fill="url(#brand)"/></g>
+  <ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)" fill="url(#brand)"/>
+  <g clip-path="url(#blobClip)">
+    <ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)" fill="url(#hi)"/>
+    <ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)" fill="url(#shade)"/>
+    <g filter="url(#soft)"><ellipse cx="594" cy="880" rx="580" ry="650" transform="rotate(-18 594 880)" fill="none" stroke="url(#rim)" stroke-width="10"/></g>
+  </g>
+  <g transform="rotate(-10 460 545)"><path d="M 252 540 C 288 598 376 598 412 540" fill="none" stroke="#0b0b18" stroke-width="56" stroke-linecap="round"/><path d="M 518 540 C 554 598 642 598 678 540" fill="none" stroke="#0b0b18" stroke-width="56" stroke-linecap="round"/></g>
+</g>
+<path d="M 656 0 c 128.8121 0 193.2181 0 242.4178 25.0685 a 230.0000 230.0000 0 0 1 100.5137 100.5137 c 25.0685 49.1997 25.0685 113.6057 25.0685 242.4178 L 1024 656 c 0 128.8121 0 193.2181 -25.0685 242.4178 a 230.0000 230.0000 0 0 1 -100.5137 100.5137 c -49.1997 25.0685 -113.6057 25.0685 -242.4178 25.0685 L 368 1024 c -128.8121 0 -193.2181 0 -242.4178 -25.0685 a 230.0000 230.0000 0 0 1 -100.5137 -100.5137 c -25.0685 -49.1997 -25.0685 -113.6057 -25.0685 -242.4178 L 0 368 c 0 -128.8121 0 -193.2181 25.0685 -242.4178 a 230.0000 230.0000 0 0 1 100.5137 -100.5137 c 49.1997 -25.0685 113.6057 -25.0685 242.4178 -25.0685 Z" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="3"/>
+</svg>

@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Mora chat</title>
+    <style>
+      __DOCK_SHARED__
+      button {
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+      }
+      #dock {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+      .head {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+        padding: 10px 12px;
+        box-shadow: inset 0 -1px 0 var(--line);
+      }
+      .delay {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 7px;
+        background: var(--chip);
+        color: var(--muted);
+        font-size: calc(12px * var(--ui));
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .delay .ic {
+        width: 13px;
+        height: 13px;
+      }
+      .delay b {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .delay.none b {
+        color: var(--muted);
+        font-weight: 500;
+      }
+      /* The delay badge's change cue: a brief Ember ring and the value settling in, so a
+         shortcut pressed mid-stream shows it landed. */
+      .delay.bump {
+        animation: bump 0.9s ease-out;
+      }
+      .delay.bump b {
+        animation: settle 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes bump {
+        from {
+          box-shadow: inset 0 0 0 1.5px var(--accent);
+        }
+        to {
+          box-shadow: inset 0 0 0 1.5px transparent;
+        }
+      }
+      @keyframes settle {
+        from {
+          opacity: 0;
+          transform: translateY(3px);
+        }
+      }
+      .list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 8px 0 10px;
+        display: flex;
+        flex-direction: column;
+      }
+      .list:before {
+        content: "";
+        flex: 1;
+      }
+      .list[data-dim="true"] .msg {
+        opacity: 0.45;
+      }
+      .msg {
+        display: grid;
+        grid-template-columns: 14px minmax(0, 1fr);
+        column-gap: 8px;
+        padding: 3px 12px;
+        overflow-wrap: anywhere;
+      }
+      .mk {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 1.5em;
+      }
+      .mk .chat-mark {
+        fill: var(--c);
+      }
+      .content {
+        min-width: 0;
+      }
+      .msg:hover {
+        background: var(--row);
+      }
+      .msg.event {
+        margin: 3px 8px;
+        padding: 7px 10px 8px;
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--c) var(--card), var(--bg));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--card-ring), var(--bg));
+      }
+      .msg.enter {
+        animation: enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes enter {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+      }
+      .who {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: calc(100% - 6px);
+        margin-right: 6px;
+        vertical-align: top;
+        min-height: 1.5em;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--c);
+        flex: none;
+      }
+      .name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+        color: var(--nc, var(--c));
+      }
+      .msg.highlight {
+        margin: 3px 8px;
+        padding: 4px 4px;
+        border-radius: 10px;
+        background: var(--accent-soft);
+      }
+      .msg.highlight:hover {
+        background: var(--accent-soft);
+      }
+      .chat-emote { display: inline-block; vertical-align: middle; font-weight: 600; }
+      .chat-emote img { max-width: 2em; max-height: 2em; object-fit: contain; vertical-align: middle; }
+      .chat-emote.zero { margin-left: -1.2em; position: relative; }
+      .reply-mk {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--faint, var(--muted));
+      }
+      .reply-mk .ic {
+        width: 12px;
+        height: 12px;
+      }
+      .chat-reply {
+        min-width: 0;
+        color: var(--muted);
+        font-size: 0.88em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .chat-event { display: block; color: var(--c); font-size: 0.88em; font-weight: 600; }
+      .msg.action .body { font-style: italic; }
+      .chat-gif.loaded { display: block; margin-top: 4px; }
+      .chat-gif img { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
+      .hidden-footer {
+        flex: none;
+        padding: 6px 12px 8px;
+        font-size: calc(12px * var(--ui));
+        color: var(--muted);
+        box-shadow: inset 0 1px 0 var(--line);
+      }
+      .new {
+        position: absolute;
+        left: 50%;
+        bottom: 14px;
+        transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 12px 0 10px;
+        border-radius: 9px;
+        font-size: calc(12px * var(--ui));
+        font-weight: 600;
+        background: var(--accent);
+        color: var(--accent-ink);
+        box-shadow: 0 8px 20px rgb(0 0 0 / 32%);
+        white-space: nowrap;
+        animation: rise 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .new .ic {
+        stroke-width: 2.2;
+      }
+      .new:focus-visible {
+        outline: 2px solid var(--text);
+        outline-offset: 2px;
+      }
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translate(-50%, 4px);
+        }
+      }
+      .empty h2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: 1em;
+        font-weight: 600;
+      }
+      .empty .busy {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--muted);
+        animation: pulse 1.4s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .msg.enter,
+        .delay.bump,
+        .delay.bump b,
+        .new,
+        .empty .busy,
+        .src[data-state="connecting"] i {
+          animation: none;
+        }
+        .src,
+        .src .chat-mark {
+          transition: none;
+        }
+      }
+.chat-mark {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: var(--platform);
+}
+.chat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 15px;
+  height: 15px;
+  flex: none;
+  padding: 0 2px;
+  border-radius: 4px;
+  color: #fff;
+  font:
+    600 9px/1 Geist,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.02em;
+}
+.chat-badge.pill {
+  padding: 0 5px 0 3px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-badge-glyph {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+.chat-badge.art {
+  border-radius: 50%;
+  min-width: 15px;
+  padding: 0;
+  overflow: hidden;
+}
+.chat-badge.art img {
+  display: block;
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+    </style>
+  </head>
+  <body>
+    <main id="dock">
+      <h1 class="reader-title">Mora chat</h1>
+      <div class="head" id="head"></div>
+      <div class="banner" id="banner" role="status" hidden></div>
+      <div class="empty" id="empty">
+        <h2>No chats connected</h2>
+        <p>Add a chat in Mora under Chat.</p>
+      </div>
+      <div
+        class="list"
+        role="log"
+        aria-label="Chat messages"
+        id="list"
+        hidden
+      ></div>
+      <button type="button" class="new" id="new" hidden></button>
+      <div class="hidden-footer" id="hiddenFooter" hidden></div>
+    </main>
+    <!-- Translate the template before the first viewer message arrives. -->
+    <script>__MORA_SURFACE_LOCALE__</script>
+    <script>__CHAT_PRESENTATION__</script>
+    <script>__DOCK_SCRIPT__</script>
+    <script>
+      "use strict";
+      const WORDS = /[\p{L}\p{N}]+/gu;
+      const imageAt = (key) => "/e/" + key + "?" + new URLSearchParams({ token });
+      const source = {
+        twitch: ["Twitch", "--tw"],
+        youtube: ["YouTube", "--yt"],
+        tiktok: ["TikTok", "--tt"],
+        kick: ["Kick", "--kk"],
+      };
+      let shownDelay = null,
+        drawnHead = null,
+        newestSeen = 0,
+        cursor = null,
+        session = null,
+        identityRevision = null,
+        messages = [],
+        unread = 0,
+        atBottom = true,
+        updatingRows = false,
+        renderedSignature = null;
+      Object.assign(ICONS, {
+        timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+        reply: '<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
+        down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+      });
+      // 45 s, then 1 min 30 s: the same wording as the on-stream delay badge.
+      const delayText = (secs) => {
+        if (secs < 60) return t("{seconds} s", { seconds: number(secs) });
+        const minutes = Math.floor(secs / 60), seconds = secs % 60;
+        return seconds
+          ? t("{minutes} min {seconds} s", { minutes: number(minutes), seconds: number(seconds) })
+          : t("{minutes} min", { minutes: number(minutes) });
+      };
+      const nearBottom = () =>
+        $("list").scrollHeight - $("list").scrollTop - $("list").clientHeight <
+        8;
+      function pill() {
+        const n = $("new");
+        n.hidden = !unread;
+        n.replaceChildren(icon("down"), count(unread, "{count} new message", "{count} new messages"));
+      }
+      $("new").addEventListener("click", () => {
+        $("list").scrollTo({
+          top: $("list").scrollHeight,
+          behavior: matchMedia("(prefers-reduced-motion:reduce)").matches
+            ? "auto"
+            : "smooth",
+        });
+        unread = 0;
+        pill();
+      });
+      $("list").addEventListener("scroll", () => {
+        if (updatingRows) return;
+        atBottom = nearBottom();
+        if (atBottom) {
+          unread = 0;
+          pill();
+        }
+      });
+      function visibleAnchor(list, retained) {
+        const top = list.getBoundingClientRect().top;
+        const rows = Array.from(list.querySelectorAll(".msg"));
+        const first = rows.findIndex(
+          (row) => row.getBoundingClientRect().bottom > top + 1,
+        );
+        if (first < 0) return null;
+        const row = rows
+          .slice(first)
+          .find((item) => retained.has(Number(item.dataset.seq)));
+        return row
+          ? {
+              seq: Number(row.dataset.seq),
+              offset: row.getBoundingClientRect().top - top,
+            }
+          : null;
+      }
+      // A GIF grows its row once it loads. Scroll anchoring keeps rows still when it
+      // lands above them; at the newest message, stay there.
+      function gifNode(part) {
+        return presentation.gifNode(
+          part,
+          imageAt,
+          () => {
+            if (atBottom) $("list").scrollTop = $("list").scrollHeight;
+          },
+        );
+      }
+      function messageNode(m, channels, style, look, enter, settings) {
+        const palette = source[m.source] || [m.source, "--muted"],
+          row = el("div", enter ? "msg enter" : "msg");
+        row.dataset.seq = String(m.seq);
+        row.style.setProperty("--c", `var(${palette[1]})`);
+        const who = el("span", "who"), name = el("span", "name", m.author),
+          mk = el("span", "mk"), content = el("div", "content");
+        mk.setAttribute("aria-hidden", "true");
+        // Each part takes its own direction, so right-to-left text keeps its punctuation.
+        name.dir = "auto";
+        name.title = m.author;
+        if (style === "original") {
+          mk.append(presentation.svg(presentation.MARKS[m.source] || "", "chat-mark"));
+          for (const badge of m.badges || []) {
+            const node = presentation.badgeNode(m.source, badge, imageAt, MoraSurface);
+            if (node) who.append(node);
+          }
+          name.style.setProperty("--nc", presentation.nameColour(m, look === "light"));
+        } else {
+          const dot = el("span", "dot"); dot.title = palette[0];
+          mk.append(dot);
+        }
+        who.append(name);
+        if (m.reply) {
+          const mark = el("span", "reply-mk");
+          mark.setAttribute("aria-hidden", "true");
+          mark.append(icon("reply"));
+          const reply = el("span", "chat-reply", t("Reply to {author}: {excerpt}", { author: m.reply.author, excerpt: m.reply.excerpt }));
+          reply.dir = "auto";
+          row.append(mark, reply);
+        }
+        row.append(mk, content);
+        if (m.event) { row.classList.add("event"); content.append(el("span", "chat-event", presentation.eventLabel(m.event, MoraSurface))); }
+        content.append(who);
+        const body = el("span", "body"),
+          text = String(m.text || "");
+        body.dir = "auto";
+        const own = channels[m.source]?.toLowerCase();
+        const words = (value) => String(value || "").toLowerCase().match(WORDS) || [];
+        const tokens = words(text);
+        const hasPhrase = (value) => {
+          const phrase = words(value);
+          return phrase.length > 0 && tokens.some((_, at) =>
+            phrase.every((part, offset) => tokens[at + offset] === part));
+        };
+        if ((settings?.highlight_name && own && hasPhrase(own)) ||
+            (settings?.highlight_words || []).some(hasPhrase)) row.classList.add("highlight");
+        if (m.first_message) content.append(el("span", "chat-event", t("First message")));
+        if (m.action) row.classList.add("action");
+        const emote = (part) => presentation.emoteNode(part, { locale: MoraSurface, providers: settings?.emote_providers || {}, loadImage: imageAt });
+        body.append(...presentation.bodyNodes(m, emote, gifNode));
+        content.append(body);
+        row.setAttribute("aria-label", t("{author} on {platform}: {text}", { author: m.author, platform: palette[0], text }));
+        return row;
+      }
+      function render(data) {
+        const update = data.feed,
+          providers = update.providers.filter((p) => p.channel),
+          look = data.look === "light" ? "light" : "dark";
+        document.body.dataset.look = look;
+        const secs = Math.max(0, Math.round(Number(data.delay_secs) || 0)),
+          head = $("head"),
+          drawn = JSON.stringify([secs, providers.map((p) => [p.source, p.state, p.message])]);
+        if (drawn !== drawnHead) {
+          drawnHead = drawn;
+          head.replaceChildren();
+          for (const p of providers) {
+            const meta = source[p.source] || [p.source, "--muted"],
+              chip = el("span", "src");
+            chip.dataset.state =
+              p.state === "connected"
+                ? "connected"
+                : p.state === "connecting"
+                  ? "connecting"
+                  : ["error", "paused"].includes(p.state)
+                    ? "problem"
+                    : "off";
+            chip.dataset.source = p.source;
+            chip.title = `${meta[0]}: ${t(p.message || p.state)}`;
+            const pip = el("i");
+            pip.setAttribute("aria-hidden", "true");
+            chip.append(presentation.svg(presentation.MARKS[p.source] || "", "chat-mark"), el("span", "reader-title", meta[0]), pip);
+            head.append(chip);
+          }
+          head.append(el("span", "grow"));
+          const delay = el("span", secs ? "delay" : "delay none");
+          delay.append(icon("timer"), el("b", "", secs ? delayText(secs) : t("No delay")));
+          delay.setAttribute("aria-label", secs ? `${t("Delay")} ${delayText(secs)}` : t("No delay"));
+          // Never on the first paint: the pill appearing is not a change.
+          if (shownDelay !== null && shownDelay !== secs) delay.classList.add("bump");
+          shownDelay = secs;
+          head.append(delay);
+        }
+        const problem = providers.find((p) =>
+            ["paused", "error"].includes(p.state),
+          ),
+          banner = $("banner");
+        banner.hidden = !problem;
+        if (problem) {
+          const name = (source[problem.source] || [problem.source])[0];
+          setBanner(
+            t("{name} chat paused.", { name }),
+            t("{reason} Other chats continue.", { reason: t(problem.message || "Check the chat in Mora.") }),
+          );
+        }
+        const retained = new Set(update.retained || []),
+          known = new Set(messages.map((m) => m.seq)),
+          incoming = update.messages.filter((m) => !known.has(m.seq));
+        messages = messages.filter((m) => retained.has(m.seq));
+        messages.push(...incoming);
+        messages = messages.slice(-200);
+        const settings = update.settings || {};
+        const footer = $("hiddenFooter");
+        footer.textContent = update.hidden_dock ? count(update.hidden_dock, "Hidden here: {count} recent message", "Hidden here: {count} recent messages") : "";
+        footer.hidden = !footer.textContent;
+        document.body.style.setProperty("--ui", (({ S: 12, L: 15, XL: 17 })[settings.dock_text] || 13) / 13);
+        if (!providers.length) {
+          setEmpty(
+            "No chats connected",
+            "Add a chat in Mora under Chat.",
+          );
+          return;
+        }
+        if (!messages.length) {
+          const connecting = providers.some((p) => p.state === "connecting");
+          setEmpty(connecting ? "Connecting to your chats" : "Listening for messages", "", connecting ? "busy" : "");
+          return;
+        }
+        $("empty").hidden = true;
+        const list = $("list"),
+          wasHidden = list.hidden,
+          stick = wasHidden || atBottom;
+        const anchor = !stick ? visibleAnchor(list, new Set(messages.map((m) => m.seq))) : null,
+          previous = list.scrollTop,
+          fresh = new Set(incoming.map((m) => m.seq));
+        list.hidden = false;
+        list.dataset.dim = "false";
+        const signature = JSON.stringify([
+          update.identity_revision,
+          update.name_style,
+          look,
+          settings,
+        ]);
+        updatingRows = true;
+        if (wasHidden || signature !== renderedSignature) {
+          list.replaceChildren(
+            ...messages.map((m) =>
+              messageNode(
+                m,
+                Object.fromEntries(update.providers.filter((p) => p.channel).map((p) => [p.source, p.channel])),
+                update.name_style,
+                look,
+                fresh.has(m.seq),
+                settings,
+              ),
+            ),
+          );
+          renderedSignature = signature;
+        } else {
+          const surviving = new Set(messages.map((m) => m.seq));
+          for (const row of Array.from(list.querySelectorAll(".msg"))) {
+            if (!surviving.has(Number(row.dataset.seq))) row.remove();
+          }
+          for (const m of incoming) {
+            if (surviving.has(m.seq))
+              list.append(
+                messageNode(
+                  m,
+                  Object.fromEntries(update.providers.filter((p) => p.channel).map((p) => [p.source, p.channel])),
+                  update.name_style,
+                  look,
+                  true,
+                  settings,
+                ),
+              );
+          }
+        }
+        if (stick) {
+          list.scrollTop = list.scrollHeight;
+          atBottom = true;
+          unread = 0;
+        } else {
+          list.scrollTop = previous;
+          if (anchor) {
+            const row = Array.from(list.querySelectorAll(".msg")).find(
+              (item) => Number(item.dataset.seq) === anchor.seq,
+            );
+            if (row)
+              list.scrollTop +=
+                row.getBoundingClientRect().top -
+                list.getBoundingClientRect().top -
+                anchor.offset;
+          }
+          // A refetch after an identity change brings back messages already counted.
+          unread += incoming.filter((m) => m.seq > newestSeen).length;
+        }
+        newestSeen = Math.max(newestSeen, ...messages.map((m) => m.seq));
+        updatingRows = false;
+        pill();
+      }
+      function restart() {
+        messages = [];
+        cursor = null;
+      }
+      followMora({
+        every: 1000,
+        content: ["list", "new"],
+        async read() {
+          let data = await ask("/state", cursor === null ? {} : { after: cursor });
+          if (session !== null && data.session !== session) {
+            // Mora restarted, so its message numbers start again.
+            data = await ask("/state");
+            restart();
+            identityRevision = null;
+            renderedSignature = null;
+            unread = 0;
+            newestSeen = 0;
+            atBottom = true;
+          }
+          session = data.session;
+          if (identityRevision !== null && identityRevision !== data.feed.identity_revision) {
+            data = await ask("/state");
+            restart();
+          }
+          identityRevision = data.feed.identity_revision;
+          cursor = data.feed.cursor;
+          return data;
+        },
+        show: render,
+        lost() {
+          setBanner(t("Can't reach Mora."), t("Reconnecting by itself. Messages below are from before."));
+          $("list").dataset.dim = "true";
+        },
+      });
+    </script>
+  </body>
+</html>

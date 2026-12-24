@@ -1,0 +1,5 @@
+rml_amf0 0.3.0, upstream bbc595788675ebd2b8a2c1f5f5220d55c309583f.
+The shared RTMP command and metadata decoder applies per-message byte, value,
+and nesting budgets. Strings must be read completely before UTF-8 decoding. Serialization rejects
+object property names above the AMF short-string UTF-8 byte limit.
+Upstream source is MIT licensed, as declared by the published crate.

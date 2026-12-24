@@ -1,0 +1,4 @@
+[advisories]
+# ZIP updater support is disabled; Mora distributes signed raw NSIS installers.
+# No vulnerability exceptions. Installed-update acceptance remains a release gate.
+ignore = []

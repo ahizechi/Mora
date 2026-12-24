@@ -1,0 +1,39 @@
+# Mora - Cargo workspace.
+# `crates/core` is pure, I/O-free logic (heavily unit-tested, no network);
+# transport/relay and the Tauri app are added as further members as they land.
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/relay", "src-tauri"]
+
+[workspace.package]
+version = "3.1.0"
+edition = "2021"
+# `publish = false` (inherited by every member) keeps the crates off crates.io.
+license = "GPL-3.0-only"
+publish = false
+authors = ["Mora"]
+
+# Dependencies used by more than one member are pinned here once, so their version and
+# base features can never drift between crates. A member opts in with
+# `dep = { workspace = true }` and may ADD (never remove) extra features locally - Cargo
+# unions them. Single-consumer deps stay declared in the crate that uses them; there is
+# nothing to keep in sync, so centralizing them would only add indirection.
+[workspace.dependencies]
+streamshift-core = { path = "crates/core" }
+streamshift-relay = { path = "crates/relay" }
+tokio = { version = "1.53.3", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+# NOTE: panic must UNWIND (not abort) so a panic in one per-connection tokio task is
+# isolated to that connection instead of killing the whole relay.
+
+
+# Local, reviewable Windows launch-error fix; see vendor/tauri-plugin-updater/MORA-PATCH.txt.
+[patch.crates-io]
+tauri-plugin-updater = { path = "vendor/tauri-plugin-updater" }
+
+rml_amf0 = { path = "vendor/rml_amf0" }

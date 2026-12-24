@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>__DOCK_NAME__</title>
+    <style>
+      __DOCK_SHARED__
+      html,
+      body {
+        overflow-x: hidden;
+        overflow-y: auto;
+      }
+      #waiting {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: safe center;
+        align-items: center;
+        text-align: center;
+        gap: 4px;
+        padding: 16px;
+        overflow-y: auto;
+      }
+      h2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: 1em;
+        font-weight: 600;
+      }
+      h2 i {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--muted);
+        animation: pulse 1.4s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        h2 i {
+          animation: none;
+        }
+      }
+      p {
+        margin: 0;
+        max-width: 30em;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        visibility: hidden;
+      }
+      body.ready iframe {
+        visibility: visible;
+      }
+      body.ready #waiting {
+        display: none;
+      }
+    </style>
+  </head>
+  <body data-look="__DOCK_LOOK__">
+    <div id="waiting">
+      <h2><i aria-hidden="true"></i>Waiting for Mora</h2>
+      <p>__DOCK_WAITING__</p>
+    </div>
+    <iframe id="dock" title="__DOCK_NAME__" referrerpolicy="no-referrer"></iframe>
+    <script>__MORA_SURFACE_LOCALE__</script>
+    <script>
+      "use strict";
+      const ports = __DOCK_PORTS__,
+        token = new URLSearchParams(location.search).get("token") || "";
+      const frame = document.getElementById("dock");
+      let attempt = 0,
+        misses = 0,
+        ready = false,
+        currentPort = null,
+        retryTimer;
+      window.addEventListener("message", (event) => {
+        if (
+          event.source !== frame.contentWindow ||
+          !["ready", "lost"].includes(event.data) ||
+          !ports.some((port) => event.origin === `http://127.0.0.1:${port}`) ||
+          event.origin !== `http://127.0.0.1:${currentPort}`
+        )
+          return;
+        if (event.data === "lost") {
+          if (!ready) return;
+          ready = false;
+          document.body.classList.remove("ready");
+          retry();
+        } else {
+          ready = true;
+          misses = 0;
+          clearTimeout(retryTimer);
+          document.body.classList.add("ready");
+        }
+      });
+      function retry() {
+        if (ready) return;
+        if (!ports.length) { retryTimer = setTimeout(() => location.reload(), 3000); return; }
+        // Mora rewrites this file with the port it bound. If it started on another port while
+        // OBS kept this page open, reloading is the only way to learn it.
+        if (misses++ >= 6) { location.reload(); return; }
+        const port = ports[attempt++ % ports.length];
+        currentPort = port;
+        frame.src =
+          `http://127.0.0.1:${port}__DOCK_ROUTE__?` + new URLSearchParams({ token });
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(retry, 3000);
+      }
+      retry();
+    </script>
+  </body>
+</html>

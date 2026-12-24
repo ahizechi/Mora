@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Mora chat</title>
+    <style>
+      @font-face { font-family: Geist; src: url("__GEIST_FONT__") format("woff2"); font-weight: 100 900; }
+      html, body { margin: 0; width: 100%; height: 100%; background: transparent; }
+      __CHAT_STYLE__
+      #chat { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
+    </style>
+  </head>
+  <body>
+    <div class="chat-stack" id="chat" aria-label="Live chat"></div>
+    <!-- Translate the template before the first viewer message arrives. -->
+    <script>__MORA_SURFACE_LOCALE__</script>
+    <script>__CHAT_RENDERER__</script>
+    <script>
+      "use strict";
+      const token = new URLSearchParams(location.search).get("token") || "";
+      const route = location.pathname === "/tiktok/" ? "/tiktok/" : "/";
+      const renderer = new MoraChatView(document.getElementById("chat"), { locale: MoraSurface });
+      renderer.setEmoteLoader(async key => route + "e/" + encodeURIComponent(key) + "?" + new URLSearchParams({token}));
+      let messages = [];
+      let cursor = null;
+      let identityRevision = null;
+      let busy = false;
+      let failures = 0;
+      let timer;
+      async function refresh() {
+        if (busy || document.hidden) return;
+        busy = true;
+        try {
+          const query = new URLSearchParams({ token, limit: "7" });
+          if (cursor !== null) query.set("after", String(cursor));
+          const response = await fetch(route + "state?" + query, { signal: AbortSignal.timeout(5000) });
+          if (response.status === 403) failures = 3;
+          if (!response.ok) throw Error("Chat unavailable");
+          let update = await response.json();
+          let identityChanged = false;
+          if (identityRevision !== null && identityRevision !== update.identity_revision) {
+            const fresh = await fetch(route + "state?" + new URLSearchParams({token, limit:"7"}), { signal: AbortSignal.timeout(5000) });
+            if (!fresh.ok) throw Error("Chat unavailable");
+            update = await fresh.json();
+            messages = [];
+            cursor = null;
+            identityChanged = true;
+          }
+          identityRevision = update.identity_revision;
+          renderer.setMode(update.name_style);
+          renderer.setHideMarks?.(update.hide_marks);
+          renderer.setLook(update.bubble_look);
+          renderer.setEmoteProviders(update.settings?.emote_providers || {});
+          const retained = new Set(update.retained || []);
+          const known = new Set(messages.map(message => message.seq));
+          messages = messages.filter(message => retained.has(message.seq));
+          messages.push(...update.messages.filter(message => !known.has(message.seq)));
+          messages = messages.slice(-7);
+          cursor = update.cursor;
+          renderer.update(messages);
+          if (identityChanged) renderer.rebuild();
+          failures = 0;
+        } catch {
+          // A revoked link clears at once; a stopped overlay clears after three missed seconds.
+          if (++failures >= 3) {
+            messages = [];
+            cursor = null;
+            renderer.update([]);
+          }
+        } finally {
+          busy = false;
+          clearTimeout(timer);
+          if (!document.hidden) timer = setTimeout(refresh, 1000);
+        }
+      }
+      document.addEventListener("visibilitychange", () => {
+        clearTimeout(timer);
+        renderer.setActive(!document.hidden);
+        if (!document.hidden) void refresh();
+      });
+      void refresh();
+    </script>
+  </body>
+</html>

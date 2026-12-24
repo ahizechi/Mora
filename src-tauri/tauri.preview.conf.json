@@ -1,0 +1,24 @@
+{
+  "productName": "Mora Preview",
+  "mainBinaryName": "mora-preview",
+  "version": "3.0.3-preview.1",
+  "identifier": "com.mora.preview",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mora Preview",
+        "width": 960,
+        "height": 720,
+        "resizable": false,
+        "maximizable": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "backgroundColor": "#000000",
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}

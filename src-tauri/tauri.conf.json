@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mora",
+  "version": "3.1.0",
+  "identifier": "com.mora.app",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mora",
+        "width": 1120,
+        "height": 800,
+        "resizable": false,
+        "maximizable": false,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "backgroundColor": "#000000",
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; font-src 'self'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/ahizechi/Mora/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxQzk5OTkwMjRCRTUzRDcKUldUWFU3NGtrSm5Kd2F1RFdRRDVlcVVScyt1dTRGWEtVTzVjbEJWK1NJV29NK3NQVTdPNityTVQK"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Mora",
+    "copyright": "Copyright © 2026 Mora",
+    "licenseFile": "../LICENSE",
+    "category": "Utility",
+    "shortDescription": "Live-adjustable stream delay and multistream relay",
+    "longDescription": "Mora sits between OBS and your streaming destinations, relays one broadcast to several services, and lets you change delay live without restarting your stream.",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "../ui/fonts/Geist-OFL.txt": "GEIST-OFL.txt",
+      "../guide/setup-guide.html": "setup-guide.html",
+      "../guide/setup-guide.es.html": "setup-guide.es.html",
+      "../guide/setup-guide.fr.html": "setup-guide.fr.html",
+      "../guide/setup-guide.de.html": "setup-guide.de.html",
+      "../ui/fonts/Geist-Variable.woff2": "fonts/Geist-Variable.woff2",
+      "../ui/fonts/GeistMono-Variable.woff2": "fonts/GeistMono-Variable.woff2"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
+}

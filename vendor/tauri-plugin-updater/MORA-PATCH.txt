@@ -1,0 +1,59 @@
+Mora Windows installer-launch patch
+
+Upstream: tauri-plugin-updater 2.10.1, downloaded from
+https://static.crates.io/crates/tauri-plugin-updater/tauri-plugin-updater-2.10.1.crate
+Archive SHA256: 806d9dac662c2e4594ff03c647a552f2c9bd544e7d0f683ec58f872f952ce4af
+This matches the registry checksum previously recorded in Mora Cargo.lock.
+Upstream MIT and Apache-2.0 licenses are retained beside this file.
+
+Runtime changes: src/updater.rs checks ShellExecuteW's returned status before
+running shutdown hooks or exiting. A result <= 32 returns the new
+WindowsInstallerLaunch error from src/error.rs, allowing Mora's existing
+fail_install handler to release its update gate and restore the idle listener.
+The installer arguments, target selection, signing keys and update endpoint are
+unchanged.
+
+After the signature is verified, the version in its signed comment must be the
+version the feed offered. A feed cannot pass an old signed installer off as a
+new one. Every installer therefore has to be signed with a version:
+`tauri signer sign --app-version`.
+
+Successful launch means only shell acceptance, not completed installation.
+The shutdown hook now runs after accepted launch, immediately before exit.
+No current Mora hook relies on the old ordering.
+
+Packaging: preserve build.rs, api-iife.js, source and permissions. Omit upstream
+release/development files and its standalone lockfile. README.md is renamed
+README.txt and the package readme field adjusted to obey repository hygiene.
+The generated permissions reference is omitted; command permission files remain.
+Use a root crates.io patch and the existing version, with only its registry
+source/checksum removed from Cargo.lock. No transitive versions are changed.
+
+Validation:
+  cargo build --workspace --all-targets --locked
+  cargo test --workspace --locked
+  cargo test -p tauri-plugin-updater --lib --locked
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+The updater crate's own tests exercise rejected launch codes and ensure
+shutdown hooks are called once only after accepted launch.
+
+Installed acceptance before release:
+1. Use a disposable Windows x64 VM with no mapped host folders or real accounts.
+2. Install the previous public version offline; save dummy settings and snapshot.
+3. Upgrade through the application's updater, recording exact release hashes.
+4. Confirm replacement, one running instance, relaunch, retained settings and
+   successful local-only operation after another restart.
+5. To test this patch's failure path, start from an installed build containing
+   this patch and attempt a newer signed test installer. Deny its execution with
+   VM-only application-control policy. Require the old app to stay open, show
+   an update error, unlock streaming, and preserve its settings.
+6. Remove the policy and retry; confirm successful handoff. Separately test
+   post-launch cancellation, which is outside this launch-error fix.
+
+This patch protects updates initiated by a version containing it. It cannot
+retroactively change previous installed clients and does not provide installer
+rollback or guarantee success after Windows accepts a launch.
+
+On updating the upstream dependency, compare its Windows handoff implementation,
+port/retest this patch or remove the override once upstream handles the failure.
+Do not replace an already published installer or rotate signing keys for this fix.

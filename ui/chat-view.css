@@ -1,0 +1,157 @@
+/* Identical message composition in the desktop preview and OBS browser source. */
+.chat-stack {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 58%;
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  overflow: hidden;
+}
+.chat-pill {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgb(8 9 12 / 66%);
+  color: #f2f2f5;
+  font:
+    400 12px/1.4 Geist,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  --platform: #f2f2f5;
+}
+.chat-pill.event { background: color-mix(in srgb, var(--platform) 22%, rgb(8 9 12 / 78%)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--platform) 45%, transparent); }
+.chat-stack[data-look="light"] .chat-pill.event { background: color-mix(in srgb, var(--platform) 12%, #fafafc); }
+.chat-pill[data-source="twitch"] {
+  --platform: #bd91ff;
+}
+.chat-pill[data-source="youtube"] {
+  --platform: #ff7770;
+}
+.chat-pill[data-source="tiktok"] {
+  --platform: #25f4ee;
+}
+.chat-pill[data-source="kick"] {
+  --platform: #53fc18;
+}
+.chat-pill b {
+  color: var(--platform);
+  font-weight: 600;
+  margin-right: 5px;
+}
+.chat-pill i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--platform);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+/* "Original" style keeps each chatter's own identity. */
+.chat-pill[data-style="original"] {
+  display: block;
+}
+/* One centred row, exactly one text line tall, so mark, badges and name share a centre
+   line and the message text that follows keeps the same baseline. */
+.chat-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 1.4em;
+  margin-right: 5px;
+  vertical-align: top;
+}
+.chat-pill[data-style="original"] b {
+  margin-right: 0;
+}
+.chat-mark {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: var(--platform);
+}
+.chat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 15px;
+  height: 15px;
+  flex: none;
+  padding: 0 2px;
+  border-radius: 4px;
+  color: #fff;
+  font:
+    600 9px/1 Geist,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.02em;
+}
+.chat-badge.pill {
+  padding: 0 5px 0 3px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-badge-glyph {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+.chat-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Light overlay look deepens colours for contrast. */
+.chat-stack[data-look="light"] .chat-pill {
+  background: rgb(250 250 252 / 92%);
+  color: #16171b;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+.chat-stack[data-look="light"] .chat-pill[data-source="twitch"] {
+  --platform: #7338e0;
+}
+.chat-stack[data-look="light"] .chat-pill[data-source="youtube"] {
+  --platform: #d12a1f;
+}
+.chat-stack[data-look="light"] .chat-pill[data-source="tiktok"] {
+  --platform: #087f7b;
+}
+.chat-stack[data-look="light"] .chat-pill[data-source="kick"] {
+  --platform: #2a7d00;
+}
+.chat-badge.art {
+  border-radius: 50%;
+  min-width: 15px;
+  padding: 0;
+  overflow: hidden;
+}
+.chat-badge.art img {
+  display: block;
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+.chat-reply { display: block; opacity: .72; font-size: .88em; }
+.chat-event { display: block; color: var(--platform); font-weight: 600; }
+.chat-first { margin-left: .35em; opacity: .75; font-size: .88em; }
+.chat-pill.action .chat-body { font-style: italic; }
+.chat-gif.loaded { display: block; margin-top: .3em; }
+.chat-gif img { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
+.chat-emote { display: inline-block; font-weight: 600; vertical-align: middle; }
+.chat-emote img { max-width: 2em; max-height: 2em; object-fit: contain; vertical-align: middle; }
+.chat-emote.zero { margin-left: -1.2em; position: relative; }
+
+.chat-stack.no-marks .chat-mark { display: none; }

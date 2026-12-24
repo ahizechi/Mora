@@ -1,0 +1,16 @@
+# Normalize line endings; keep binaries untouched.
+* text=auto eol=lf
+*.rs   text eol=lf
+*.toml text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.html text eol=lf
+
+# Binary assets (checked-in fixture FLV, captures, fonts, images).
+*.flv  binary
+*.pcap binary
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.woff2 binary
+Cargo.lock text eol=lf
