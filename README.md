@@ -3,7 +3,13 @@
 **Change your stream delay while you're live, and send one stream to every platform at once.**
 Free and open source, for Windows.
 
-[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fahizechi%2FMora%2Fbadges%2Fdownloads.json)](https://github.com/ahizechi/Mora/releases)
+[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fahizechi%2FMora%2Fbadges%2Fdownloads.json&style=for-the-badge)](https://github.com/ahizechi/Mora/releases)
+[![Join the Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/JtQRMeSfvD)
+[![Donate SOL](https://img.shields.io/badge/Donate-SOL-9945FF?style=for-the-badge&logo=solana&logoColor=white)](#support-mora)
+
+[![Mora's launch video: changing the delay from 0 to 30 seconds, then 2 minutes, then back to live](images/launch-preview.webp)](images/mora-launch.mp4)
+
+**[▶ Watch the launch video](images/mora-launch.mp4)** (1 minute, with sound)
 
 Mora sits between OBS and your streaming platforms. OBS sends one stream to Mora on your PC,
 Mora holds it for as long as you choose, then sends it on to Twitch, YouTube, TikTok, Kick or
@@ -29,6 +35,22 @@ You need Windows 10 or 11, 64-bit. Mora isn't code-signed, so Windows may show a
 **Windows protected your PC** box. If it does, choose **More info → Run anyway**. Before an
 update installs, Mora checks it against Mora's own signature, and every release lists SHA-256
 checksums for its files.
+
+## Support Mora
+
+**Mora is free, with no ads and no paid version. If it helps your stream, please consider
+donating some SOL.** Donations go towards maintaining Mora: fixing bugs, keeping up with changes
+on Twitch, YouTube, TikTok and Kick, and adding new features.
+
+<img src="images/donate-sol.svg" alt="QR code for Mora's Solana donation address" width="200">
+
+Scan the code with a Solana wallet on your phone, or copy the address:
+
+```
+BeDDQNYmdGYSMMBtqo1yUxJHo7PEuA674N9fmGSLF27d
+```
+
+Send only SOL, on the Solana network. The same address is in Mora under **Settings → About**.
 
 ## Features
 
@@ -136,14 +158,12 @@ it as `setup-guide.html`.
 ## Help
 
 - **Something not working?** Open **Health**. It says what's wrong and what to do next.
-- **Still stuck?** [Open an issue](https://github.com/ahizechi/Mora/issues). If it helps, include
+- **Want to chat or ask something?** Join the [Discord server](https://discord.gg/JtQRMeSfvD).
+- **Found a problem?** [Open an issue](https://github.com/ahizechi/Mora/issues). If it helps, include
   the report from **Settings → About → Support report**. Mora removes your keys from it,
   but issues are public, so read it before you post.
 - **What changed?** Open **Settings → About → What's new**, or see the
   [releases](https://github.com/ahizechi/Mora/releases).
-
-Mora is free. If you'd like to support it, **Settings → About** shows an optional Solana
-(SOL) donation address.
 
 ## Build it yourself
 
