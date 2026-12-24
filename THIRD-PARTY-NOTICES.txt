@@ -264,7 +264,7 @@ Upstream: <https://github.com/vercel/geist-font>.
 - serde_core v1.0.229 — MIT OR Apache-2.0
 - serde_derive v1.0.229 (proc-macro) — MIT OR Apache-2.0
 - serde_derive_internals v0.29.1 — MIT OR Apache-2.0
-- serde_json v1.0.157 — MIT OR Apache-2.0
+- serde_json v1.0.151 — MIT OR Apache-2.0
 - serde_path_to_error v0.1.20 — MIT OR Apache-2.0
 - serde_repr v0.1.21 (proc-macro) — MIT OR Apache-2.0
 - serde_spanned v1.1.1 — MIT OR Apache-2.0
@@ -658,7 +658,7 @@ limitations under the License.
 
 ### License text 2 — file(s): LICENSE-MIT (35 components)
 
-Applies to: adler2 v2.0.1, anyhow v1.0.104, atomic-waker v1.1.2, camino v1.2.4, cargo-platform v0.1.9, cargo_metadata v0.19.2, displaydoc v0.2.6 (proc-macro), dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, fastrand v2.5.0, itoa v1.0.18, once_cell v1.21.4, pin-project-lite v0.2.17, proc-macro2 v1.0.107, quote v1.0.47, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.157, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), servo_arc v0.4.3, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, zmij v1.0.23
+Applies to: adler2 v2.0.1, anyhow v1.0.104, atomic-waker v1.1.2, camino v1.2.4, cargo-platform v0.1.9, cargo_metadata v0.19.2, displaydoc v0.2.6 (proc-macro), dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, fastrand v2.5.0, itoa v1.0.18, once_cell v1.21.4, pin-project-lite v0.2.17, proc-macro2 v1.0.107, quote v1.0.47, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.151, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), servo_arc v0.4.3, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, zmij v1.0.23
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -689,7 +689,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text 3 — file(s): LICENSE-APACHE (28 components)
 
-Applies to: anyhow v1.0.104, dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, itoa v1.0.18, libc v0.2.189, proc-macro2 v1.0.107, quote v1.0.47, ryu v1.0.23, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.157, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), serde_urlencoded v0.7.1, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, utf8parse v0.2.2
+Applies to: anyhow v1.0.104, dtoa v1.0.11, dyn-clone v1.0.20, erased-serde v0.4.10, itoa v1.0.18, libc v0.2.189, proc-macro2 v1.0.107, quote v1.0.47, ryu v1.0.23, semver v1.0.28, serde v1.0.229, serde-untagged v0.1.9, serde_core v1.0.229, serde_derive v1.0.229 (proc-macro), serde_derive_internals v0.29.1, serde_json v1.0.151, serde_path_to_error v0.1.20, serde_repr v0.1.21 (proc-macro), serde_urlencoded v0.7.1, syn v2.0.119, syn v3.0.3, thiserror v1.0.69, thiserror v2.0.19, thiserror-impl v1.0.69 (proc-macro), thiserror-impl v2.0.19 (proc-macro), typeid v1.0.3, unicode-ident v1.0.24, utf8parse v0.2.2
 
 ```text
                               Apache License
@@ -15324,14 +15324,9 @@ THE SOFTWARE.
 ```
 
 
-Simple Icons — bundled SVG path data in ui/chat-presentation.js
-Source: https://github.com/simple-icons/simple-icons
-Icons: kick, tiktok, twitch, youtube. Released under CC0 1.0 Universal. The marks are trademarks of their owners and
-identify the services Mora connects to.
-
 Lucide 0.468.0 — bundled SVG path data in ui/icons.js and ui/styles.css
 Source: https://github.com/lucide-icons/lucide/tree/0.468.0
-Icons: arrow-up-right, check, chevron-down (styles.css select caret), chevron-left, chevron-right, info, minus, monitor, plus, radio, scissors, smartphone, timer, triangle-alert, x.
+Icons: arrow-up-right, check, chevron-down (styles.css select caret), chevron-right, inbox, monitor, radio, smartphone.
 
 ISC License
 

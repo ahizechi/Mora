@@ -24,7 +24,7 @@ trait Store: Send + Sync {
 struct Credentials;
 impl Store for Credentials {
     fn read(&self) -> Result<Option<String>, String> {
-        match crate::cred(super::ACCOUNT)
+        match crate::cred("tiktok-managed-v1")
             .map_err(|_| STORAGE_ERROR)?
             .get_secret()
         {
@@ -36,7 +36,7 @@ impl Store for Credentials {
         }
     }
     fn write(&self, value: String) -> Result<(), String> {
-        crate::cred(super::ACCOUNT)
+        crate::cred("tiktok-managed-v1")
             .map_err(|_| STORAGE_ERROR)?
             .set_secret(value.as_bytes())
             .map_err(|_| STORAGE_ERROR.into())
@@ -79,8 +79,6 @@ struct Inner {
     phase: &'static str,
     can_be_live: Option<bool>,
     error: Option<String>,
-    /// Why this broadcast's room could not be used, kept while the room is ended.
-    start_error: Option<String>,
     end: EndProgress,
 }
 /// The account reply from `/tiktok/info`. Streamlabs Desktop decides LIVE access from `reason`
@@ -435,7 +433,6 @@ impl Service {
                 saved,
                 room: None,
                 attempted: false,
-                start_error: None,
                 active: false,
                 phase: "ready",
                 can_be_live: None,
@@ -491,7 +488,6 @@ impl Service {
         }
         i.can_be_live = account.access.can_be_live();
         i.error = account.access.error().map(Into::into);
-        i.start_error = None;
         Ok(())
     }
     pub async fn check_access(&self) -> Result<(), String> {
@@ -549,7 +545,6 @@ impl Service {
         i.saved = Saved::default();
         i.can_be_live = None;
         i.error = None;
-        i.start_error = None;
         Ok(())
     }
     pub async fn confirm_ended(&self) -> Result<(), String> {
@@ -567,7 +562,6 @@ impl Service {
         i.saved = saved;
         i.room = None;
         i.error = None;
-        i.start_error = None;
         i.attempted = false;
         i.end = EndProgress::Ready;
         Ok(())
@@ -650,9 +644,6 @@ impl Service {
             i.active = active;
             if !active {
                 i.room = None;
-                // The broadcast is over, so the next one gets its own attempt, even when this
-                // one's room is still ending.
-                i.attempted = false;
             }
         }
         let saved = self.inner.lock().await.saved.clone();
@@ -696,15 +687,12 @@ impl Service {
                             Ok(()) => {
                                 let mut i = self.inner.lock().await;
                                 i.saved = next;
-                                // A room that opened but could not be used was ended here; say
-                                // why TikTok is off until the next broadcast tries again.
-                                i.phase = if i.attempted && i.start_error.is_some() {
-                                    "error"
-                                } else {
-                                    "ready"
-                                };
-                                i.error = i.start_error.clone();
+                                i.phase = "ready";
+                                i.error = None;
                                 i.end = EndProgress::Ready;
+                                if !active {
+                                    i.attempted = false;
+                                }
                             }
                             Err(e) => {
                                 let mut i = self.inner.lock().await;
@@ -734,7 +722,9 @@ impl Service {
             return;
         }
         if !active {
-            self.inner.lock().await.phase = "ready";
+            let mut i = self.inner.lock().await;
+            i.attempted = false;
+            i.phase = "ready";
             return;
         }
         let Some((destination, settings)) = config else {
@@ -751,7 +741,6 @@ impl Service {
             i.attempted = true;
             i.phase = "preparing";
             i.error = None;
-            i.start_error = None;
         }
         let result = async {
             settings.validate()?;
@@ -801,7 +790,6 @@ impl Service {
         .await;
         if let Err(e) = result {
             let mut i = self.inner.lock().await;
-            i.start_error = Some(e.clone());
             i.error = Some(e);
             i.phase = "error";
         }

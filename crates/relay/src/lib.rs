@@ -42,19 +42,13 @@ pub fn gen_publish_token() -> String {
     s
 }
 
-/// Redact a stream key from an RTMP URL for logging. Keeps the
-/// server and the app and masks everything after them, because a key may itself contain `/`
-/// (see [`rtmp::parse_rtmp_url`]). Anything that is not `scheme://server/app/key` shows less.
+/// Redact a stream key from an RTMP URL / playpath for logging.
+/// Keeps the host + app, masks the key after the last `/` and any query string.
 pub fn redact_key(url: &str) -> String {
-    let base = url.split_once('?').map_or(url, |(base, _)| base);
-    let Some((scheme, rest)) = base.split_once("://") else {
-        return "<redacted>".to_string();
-    };
-    let mut parts = rest.splitn(3, '/');
-    let server = parts.next().unwrap_or_default();
-    match (parts.next(), parts.next()) {
-        (Some(app), Some(_)) => format!("{scheme}://{server}/{app}/<redacted>"),
-        _ => format!("{scheme}://{server}/<redacted>"),
+    let (base, _q) = url.split_once('?').unwrap_or((url, ""));
+    match base.rfind('/') {
+        Some(i) => format!("{}/<redacted>", &base[..i]),
+        None => "<redacted>".to_string(),
     }
 }
 
@@ -377,29 +371,6 @@ mod tests {
         let s = redact_key("rtmps://live.example.com/app/live_987_tlssecret");
         assert!(!s.contains("tlssecret"), "{s}");
         assert!(s.starts_with("rtmps://live.example.com/app/"), "{s}");
-    }
-
-    #[test]
-    fn redaction_hides_a_key_that_contains_a_slash() {
-        // `parse_rtmp_url` takes everything after the app as the key, slashes included.
-        for url in [
-            "rtmp://live.example.com/app/first/second",
-            "rtmps://live.example.com:443/app/first/second/third?auth=first/second",
-            "rtmp://live.example.com/app/first/",
-        ] {
-            let shown = redact_key(url);
-            for part in ["first", "second", "third", "auth"] {
-                assert!(!shown.contains(part), "{shown}");
-            }
-            assert!(shown.contains("live.example.com"), "{shown}");
-            assert!(shown.ends_with("/app/<redacted>"), "{shown}");
-        }
-        // Without an app and a key there is nothing safe to show after the server.
-        assert_eq!(
-            redact_key("rtmp://live.example.com/onlypart"),
-            "rtmp://live.example.com/<redacted>"
-        );
-        assert_eq!(redact_key("first/second"), "<redacted>");
     }
 
     #[test]

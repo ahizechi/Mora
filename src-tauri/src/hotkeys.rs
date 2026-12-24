@@ -9,7 +9,7 @@
 //! The hook runs on its own thread with a message pump. Bindings live in a global
 //! [`HOOK`] state and can be updated at runtime by [`set`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -21,47 +21,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 struct HookState {
     app: tauri::AppHandle,
-    keys: Keys,
-}
-
-#[derive(Default)]
-struct Keys {
     /// action (one of `SHORTCUT_ACTIONS`) → set of normalized VK codes that trigger it.
     combos: HashMap<String, BTreeSet<u32>>,
     /// Currently-held (normalized) keys.
     pressed: BTreeSet<u32>,
     /// The combo that is currently latched as fired (so auto-repeat doesn't re-fire).
     active: Option<BTreeSet<u32>>,
-    /// The panel is recording a shortcut, so the keys pressed are an answer, not an order.
-    recording: bool,
-}
-
-impl Keys {
-    /// A key went down: the action to run, if this completes a shortcut that is not running yet.
-    fn press(&mut self, vk: u32, is_down: impl Fn(u32) -> bool) -> Option<String> {
-        if reconcile(&mut self.pressed, vk, is_down) {
-            self.active = None;
-        }
-        self.pressed.insert(vk);
-        if self.recording {
-            // Held until it is let go, so the shortcut just recorded does not run at once.
-            self.active = Some(self.pressed.clone());
-            return None;
-        }
-        let (action, keys) = matching(&self.combos, &self.pressed, vk)?;
-        if self.active.as_ref() == Some(keys) {
-            return None;
-        }
-        let action = action.clone();
-        self.active = Some(keys.clone());
-        Some(action)
-    }
-    fn release(&mut self, vk: u32) {
-        self.pressed.remove(&vk);
-        if self.active.as_ref().is_some_and(|keys| keys.contains(&vk)) {
-            self.active = None;
-        }
-    }
 }
 
 static HOOK: OnceLock<Mutex<HookState>> = OnceLock::new();
@@ -98,28 +63,6 @@ fn normalize(vk: u32) -> u32 {
     }
 }
 
-const MODIFIERS: [u32; 4] = [0x10, 0x11, 0x12, 0x5B];
-
-/// The shortcut the key just pressed completes. Other keys may be held, because a game holds W
-/// while the streamer reaches for F8; the modifiers must be exactly the shortcut's own, so
-/// Ctrl+F8 is not F8. The longest match wins.
-fn matching<'a>(
-    combos: &'a HashMap<String, BTreeSet<u32>>,
-    pressed: &BTreeSet<u32>,
-    vk: u32,
-) -> Option<(&'a String, &'a BTreeSet<u32>)> {
-    combos
-        .iter()
-        .filter(|(_, keys)| {
-            keys.contains(&vk)
-                && keys.is_subset(pressed)
-                && MODIFIERS
-                    .iter()
-                    .all(|key| keys.contains(key) == pressed.contains(key))
-        })
-        .max_by_key(|(_, keys)| keys.len())
-}
-
 unsafe extern "system" fn hook_proc(
     code: i32,
     wparam: windows_sys::Win32::Foundation::WPARAM,
@@ -138,9 +81,27 @@ unsafe extern "system" fn hook_proc(
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                 match msg {
                     WM_KEYDOWN | WM_SYSKEYDOWN => {
-                        fire = st.keys.press(vk, |key| physically_down(key));
+                        if reconcile(&mut st.pressed, vk, |key| physically_down(key)) {
+                            st.active = None;
+                        }
+                        st.pressed.insert(vk);
+                        let pressed = st.pressed.clone();
+                        if st.active.as_ref() != Some(&pressed) {
+                            let matched = st
+                                .combos
+                                .iter()
+                                .find(|(_, keys)| **keys == pressed)
+                                .map(|(action, _)| action.clone());
+                            if let Some(action) = matched {
+                                st.active = Some(pressed);
+                                fire = Some(action);
+                            }
+                        }
                     }
-                    WM_KEYUP | WM_SYSKEYUP => st.keys.release(vk),
+                    WM_KEYUP | WM_SYSKEYUP => {
+                        st.pressed.remove(&vk);
+                        st.active = None;
+                    }
                     _ => {}
                 }
                 st.app.clone()
@@ -153,11 +114,11 @@ unsafe extern "system" fn hook_proc(
     CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
 }
 
-/// Install the hook on a dedicated pumped thread, seeded with the saved bindings.
+/// Install the hook on a dedicated pumped thread, seeded with the default bindings.
 /// No-op if already started.
-pub fn start(app: tauri::AppHandle, saved: Vec<(String, Vec<u32>)>) {
+pub fn start(app: tauri::AppHandle, defaults: Vec<(String, Vec<u32>)>) {
     let mut combos = HashMap::new();
-    for (action, keys) in saved {
+    for (action, keys) in defaults {
         if let Err(error) = bind(&mut combos, &action, keys) {
             tracing::warn!(%action, %error, "shortcut was not restored");
         }
@@ -165,10 +126,9 @@ pub fn start(app: tauri::AppHandle, saved: Vec<(String, Vec<u32>)>) {
     if HOOK
         .set(Mutex::new(HookState {
             app,
-            keys: Keys {
-                combos,
-                ..Keys::default()
-            },
+            combos,
+            pressed: BTreeSet::new(),
+            active: None,
         }))
         .is_err()
     {
@@ -197,16 +157,11 @@ pub fn start(app: tauri::AppHandle, saved: Vec<(String, Vec<u32>)>) {
 pub fn set(action: &str, keys: Vec<u32>) -> Result<(), String> {
     if let Some(m) = HOOK.get() {
         let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
-        bind(&mut st.keys.combos, action, keys)
+        bind(&mut st.combos, action, keys)?;
+        st.active = None;
+        Ok(())
     } else {
         Err("shortcuts are not available yet".into())
-    }
-}
-
-/// While the panel records a shortcut, the ones already set do nothing.
-pub fn record(recording: bool) {
-    if let Some(m) = HOOK.get() {
-        m.lock().unwrap_or_else(|e| e.into_inner()).keys.recording = recording;
     }
 }
 
@@ -222,9 +177,9 @@ fn bind(
             .find(|(other, value)| other != &action && **value == keys)
         {
             let owner = match owner.as_str() {
-                "add" => "That shortcut is already assigned to “Apply 30 s”.",
-                "p60" => "That shortcut is already assigned to “Apply 60 s”.",
-                "p120" => "That shortcut is already assigned to “Apply 2 min”.",
+                "add" => "That shortcut is already assigned to “Apply 30 s delay”.",
+                "p60" => "That shortcut is already assigned to “Apply 60 s delay”.",
+                "p120" => "That shortcut is already assigned to “Apply 2 min delay”.",
                 "remove" => "That shortcut is already assigned to “Back to live”.",
                 "ahead10" => "That shortcut is already assigned to “Skip 10 s”.",
                 "ahead30" => "That shortcut is already assigned to “Skip 30 s”.",
@@ -235,31 +190,6 @@ fn bind(
     }
     combos.insert(action.to_string(), keys);
     Ok(())
-}
-
-/// The key codes of a saved or newly recorded shortcut; empty clears it.
-pub fn parse(accel: &str) -> Result<Vec<u32>, String> {
-    if accel.is_empty() {
-        return Ok(Vec::new());
-    }
-    let keys = accel_to_vkset(accel).ok_or("that key isn't supported")?;
-    if keys.len() > 3 {
-        return Err("use up to 3 keys".into());
-    }
-    Ok(keys)
-}
-
-/// Drops saved shortcuts that could never fire - keys Mora does not support, or the keys of an
-/// earlier action - so the panel shows them as unset.
-pub fn retain_usable(shortcuts: &mut BTreeMap<String, String>) {
-    let mut combos = HashMap::new();
-    shortcuts.retain(|action, accel| {
-        let result = parse(accel).and_then(|keys| bind(&mut combos, action, keys));
-        if let Err(error) = &result {
-            tracing::warn!(%action, %error, "saved shortcut dropped");
-        }
-        result.is_ok()
-    });
 }
 
 /// Parse a UI accelerator (`"Ctrl+Alt+KeyD"`, `"Shift+F5"`, `"F8"`) into normalized VK
@@ -397,7 +327,7 @@ mod tests {
                 accel_to_vkset("Ctrl+Alt+F8").unwrap()
             )
             .unwrap_err(),
-            "That shortcut is already assigned to “Apply 30 s”."
+            "That shortcut is already assigned to “Apply 30 s delay”."
         );
         bind(
             &mut combos,
@@ -425,55 +355,6 @@ mod tests {
         bind(&mut combos, "remove", vec![]).unwrap();
         bind(&mut combos, "ahead10", vec![]).unwrap();
         assert!(combos.values().all(BTreeSet::is_empty));
-    }
-
-    #[test]
-    fn a_shortcut_pressed_while_recording_does_nothing_until_it_is_pressed_again() {
-        let down = |_| true;
-        let mut keys = Keys::default();
-        bind(&mut keys.combos, "add", vec![0x77]).unwrap();
-        keys.recording = true;
-        assert_eq!(keys.press(0x77, |_| false), None);
-        assert_eq!(keys.press(0x77, down), None);
-        // Recorded for another action while the key is still held.
-        bind(&mut keys.combos, "add", vec![]).unwrap();
-        bind(&mut keys.combos, "remove", vec![0x77]).unwrap();
-        keys.recording = false;
-        assert_eq!(keys.press(0x77, down), None, "a held key repeats");
-        keys.release(0x77);
-        assert_eq!(keys.press(0x77, |_| false).as_deref(), Some("remove"));
-    }
-
-    #[test]
-    fn a_shortcut_fires_with_other_keys_held_but_only_with_its_own_modifiers() {
-        let mut combos = HashMap::new();
-        for (action, accel) in [("add", "F8"), ("p60", "Ctrl+F8"), ("p120", "Ctrl+KeyJ+F8")] {
-            bind(&mut combos, action, parse(accel).unwrap()).unwrap();
-        }
-        let fires = |pressed: &[u32], vk| {
-            matching(&combos, &pressed.iter().copied().collect(), vk).map(|(a, _)| a.as_str())
-        };
-        assert_eq!(fires(&[0x77], 0x77), Some("add"));
-        assert_eq!(fires(&[0x57, 0x77], 0x77), Some("add"), "W is held");
-        assert_eq!(fires(&[0x11, 0x57, 0x77], 0x77), Some("p60"));
-        assert_eq!(fires(&[0x11, 0x4A, 0x77], 0x77), Some("p120"), "longest");
-        assert_eq!(fires(&[0x10, 0x77], 0x77), None, "Shift is not part of it");
-        assert_eq!(fires(&[0x57, 0x77], 0x57), None, "W completes nothing");
-    }
-
-    #[test]
-    fn saved_shortcuts_that_could_never_fire_are_dropped() {
-        let mut saved = BTreeMap::from(
-            [
-                ("add", "F8"),
-                ("ahead10", ""),
-                ("p60", "Ctrl+Nope"),
-                ("remove", "F8"),
-            ]
-            .map(|(action, accel)| (action.to_owned(), accel.to_owned())),
-        );
-        retain_usable(&mut saved);
-        assert_eq!(saved.keys().collect::<Vec<_>>(), ["add", "ahead10"]);
     }
 
     #[test]

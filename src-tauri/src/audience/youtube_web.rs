@@ -7,11 +7,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 const CHANGED: ReaderFailure =
-    ReaderFailure::Unreadable("YouTube changed its chat page; use an API key.");
-const UNREACHABLE: ReaderFailure = ReaderFailure::Transient(super::YOUTUBE_UNREACHABLE);
-/// A page YouTube would not give: most often a channel name that does not exist.
-const REFUSED: ReaderFailure =
-    ReaderFailure::Transient("YouTube has no page for this channel. Check its name.");
+    ReaderFailure::Terminal("YouTube changed its chat page; use an API key.");
 const PAGE_LIMIT: usize = 8 * 1024 * 1024;
 
 fn channel_live_url(channel: &str) -> Result<reqwest::Url, ReaderFailure> {
@@ -156,18 +152,6 @@ fn runs(value: &Value) -> (String, Vec<Part>) {
             text.push_str(&raw);
             parts.push(Part::text(raw));
         } else if let Some(emoji) = run["emoji"].as_object() {
-            // A standard emoji's id is the emoji itself: show it as text, not its :shortcut:.
-            if emoji.get("isCustomEmoji") != Some(&Value::Bool(true)) {
-                let glyph = clean(
-                    emoji.get("emojiId").and_then(Value::as_str).unwrap_or(""),
-                    16,
-                );
-                if !glyph.is_ascii() {
-                    text.push_str(&glyph);
-                    parts.push(Part::text(glyph));
-                    continue;
-                }
-            }
             let name = emoji
                 .get("shortcuts")
                 .and_then(Value::as_array)
@@ -267,17 +251,6 @@ fn apply(
                 &value["header"]["liveChatSponsorshipsHeaderRenderer"]["headerSubtext"]
             };
             let (text, parts) = runs(message);
-            // A membership milestone's header reads "Member for 12 months" in the page's language;
-            // its first number is the months, and the header under it names the level.
-            let months = (code == "membership")
-                .then(|| runs(&value["headerPrimaryText"]).0)
-                .and_then(|header| {
-                    header
-                        .split(|c: char| !c.is_ascii_digit())
-                        .find(|digits| !digits.is_empty())
-                        .and_then(|digits| digits.parse::<u64>().ok())
-                });
-            let code = if months.is_some() { "milestone" } else { code };
             feed.push("youtube", id, author_id, author, &text);
             feed.decorate("youtube", id, |entry| {
                 entry.kind = kind;
@@ -288,12 +261,6 @@ fn apply(
                     let mut event = ChatEvent::new(kind, code);
                     if !amount.is_empty() {
                         event.amount = Some(clean(amount, 40));
-                    }
-                    if months.is_some() {
-                        event.months = months;
-                        event.tier = value["headerSubtext"]["simpleText"]
-                            .as_str()
-                            .map(|level| clean(level, 80));
                     }
                     entry.event = Some(event);
                 }
@@ -343,14 +310,16 @@ fn apply(
 }
 async fn body(mut response: reqwest::Response, limit: usize) -> Result<String, ReaderFailure> {
     if !response.status().is_success() {
-        return Err(if response.status().is_client_error() {
-            REFUSED
-        } else {
-            UNREACHABLE
-        });
+        return Err(ReaderFailure::Transient(
+            "YouTube public chat is unavailable.",
+        ));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHABLE)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ReaderFailure::Transient("YouTube public chat is unavailable."))?
+    {
         if bytes.len() + chunk.len() > limit {
             return Err(CHANGED);
         }
@@ -377,7 +346,11 @@ pub(super) async fn run(feed: &Mutex<Feed>, input: &Connect) -> Result<(), Reade
     } else {
         loop {
             let url = channel_live_url(&input.channel)?;
-            let response = http.get(url).send().await.map_err(|_| UNREACHABLE)?;
+            let response = http
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| ReaderFailure::Transient("YouTube public chat is unavailable."))?;
             let video = if response.status().is_redirection() {
                 response
                     .headers()
@@ -397,16 +370,15 @@ pub(super) async fn run(feed: &Mutex<Feed>, input: &Connect) -> Result<(), Reade
                 "Waiting for a live stream on this channel",
             )
             .await;
-            super::next_read(feed, 30, 300, |_| true).await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
         }
     };
-    feed.lock().await.youtube_video = Some(video.clone());
     let page = body(
         http.get("https://www.youtube.com/live_chat")
             .query(&[("is_popout", "1"), ("v", &video)])
             .send()
             .await
-            .map_err(|_| UNREACHABLE)?,
+            .map_err(|_| CHANGED)?,
         PAGE_LIMIT,
     )
     .await?;
@@ -422,78 +394,12 @@ pub(super) async fn run(feed: &Mutex<Feed>, input: &Connect) -> Result<(), Reade
         .await;
         let response = http.post("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat")
             .json(&json!({"context":{"client":{"clientName":"WEB","clientVersion":version,"hl":"en"}},"continuation":continuation}))
-            .send().await.map_err(|_| UNREACHABLE)?;
+            .send().await.map_err(|_| ReaderFailure::Transient("YouTube public chat is unavailable."))?;
         let page: Value =
             serde_json::from_str(&body(response, MAX_BODY).await?).map_err(|_| CHANGED)?;
         let (token, delay) = apply(&mut *feed.lock().await, &page, &mut unknown_only_pages)?;
         continuation = token;
         tokio::time::sleep(Duration::from_millis(delay)).await;
-    }
-}
-
-/// A web client version YouTube accepts for `updated_metadata`; any recent one serves.
-const WEB_CLIENT_VERSION: &str = "2.20261217.11.00";
-
-/// Who watches the video now, from the watch page's own view-count update: the live count
-/// while live, `live: false` once the video is not.
-fn viewership(page: &Value) -> Option<(bool, Option<u64>)> {
-    let renderer = page["actions"].as_array()?.iter().find_map(|action| {
-        let count = &action["updateViewershipAction"]["viewCount"]["videoViewCountRenderer"];
-        count.is_object().then_some(count)
-    })?;
-    let live = renderer["isLive"].as_bool() == Some(true);
-    Some((live, super::number(&renderer["originalViewCount"])))
-}
-
-/// Read the current video's viewers every 30 s while its chat is connected. The same keyless
-/// request serves the keyed reader, so it costs no API quota.
-pub(super) async fn viewers_loop(feed: &Mutex<Feed>) {
-    let http = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
-        .build();
-    let Ok(http) = http else {
-        return std::future::pending().await;
-    };
-    loop {
-        let video = {
-            let feed = feed.lock().await;
-            feed.youtube_video
-                .clone()
-                .filter(|_| feed.snapshot.providers[1].state == "connected")
-        };
-        let Some(video) = video else {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            continue;
-        };
-        let read = async {
-            let response = http
-                .post("https://www.youtube.com/youtubei/v1/updated_metadata")
-                .json(&json!({"context":{"client":{"clientName":"WEB","clientVersion":WEB_CLIENT_VERSION,"hl":"en"}},"videoId":video}))
-                .send()
-                .await
-                .ok()?;
-            if !response.status().is_success() {
-                return None;
-            }
-            let page: Value = serde_json::from_str(&body(response, MAX_BODY).await.ok()?).ok()?;
-            viewership(&page)
-        };
-        let read = read.await;
-        {
-            let mut feed = feed.lock().await;
-            if feed.snapshot.providers[1].state == "connected"
-                && feed.youtube_video.as_deref() == Some(video.as_str())
-            {
-                match read {
-                    Some((live, count)) => feed.set_viewers(1, live, count),
-                    None => feed.viewers_failed(1),
-                }
-            }
-        }
-        super::next_viewers_read(feed, 1, 30).await;
     }
 }
 
@@ -519,15 +425,6 @@ mod tests {
         );
     }
     #[test]
-    fn the_watch_page_update_gives_the_live_count_or_says_the_video_ended() {
-        // Shapes as YouTube's updated_metadata returned them on 21 Dec 2026.
-        let live = json!({"actions":[{"updateViewershipAction":{"viewCount":{"videoViewCountRenderer":{"viewCount":{"simpleText":"9,060 watching now"},"isLive":true,"originalViewCount":"9060"}}}}]});
-        assert_eq!(viewership(&live), Some((true, Some(9060))));
-        let ended = json!({"actions":[{"updateDateTextAction":{}},{"updateViewershipAction":{"viewCount":{"videoViewCountRenderer":{"viewCount":{"simpleText":"651,847,125 views"},"originalViewCount":"651847125"}}}}]});
-        assert_eq!(viewership(&ended).map(|(live, _)| live), Some(false));
-        assert_eq!(viewership(&json!({"actions":[]})), None);
-    }
-    #[test]
     fn chooses_live_chat_over_top_chat_and_maps_a_message() {
         let html = r#"INNERTUBE_CLIENT_VERSION":"2.1"; var ytInitialData = {"subMenuItems":[{"title":"Top chat","reloadContinuationData":{"continuation":"top"}},{"title":"Live chat","reloadContinuationData":{"continuation":"live"}}]};"#;
         assert_eq!(
@@ -535,13 +432,13 @@ mod tests {
             Some(("2.1".into(), "live".into()))
         );
         let feed = super::super::Service::new();
-        let page = json!({"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"a","authorName":{"simpleText":"Viewer"},"authorExternalChannelId":"user","message":{"runs":[{"text":"Hi "},{"emoji":{"emojiId":"e1","shortcuts":[":wave:"],"isCustomEmoji":true}},{"emoji":{"emojiId":"\u{1F602}","shortcuts":[":face_with_tears_of_joy:"]}}]}}}},"invalidationContinuationData":{"continuation":"next","timeoutMs":1000}});
+        let page = json!({"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"a","authorName":{"simpleText":"Viewer"},"authorExternalChannelId":"user","message":{"runs":[{"text":"Hi "},{"emoji":{"emojiId":"e1","shortcuts":[":wave:"]}}]}}}},"invalidationContinuationData":{"continuation":"next","timeoutMs":1000}});
         let mut guard = feed.feed.try_lock().unwrap();
         assert_eq!(
             apply(&mut guard, &page, &mut 0).unwrap(),
             ("next".into(), 2000)
         );
-        assert_eq!(guard.snapshot.messages[0].text, "Hi :wave:\u{1F602}");
+        assert_eq!(guard.snapshot.messages[0].text, "Hi :wave:");
     }
     #[test]
     fn moderator_removals_take_messages_off_the_feed() {
@@ -629,7 +526,7 @@ mod tests {
         assert!(apply(&mut feed, &unknown_page, &mut unknown_only_pages).is_ok());
         assert!(matches!(
             apply(&mut feed, &unknown_page, &mut unknown_only_pages),
-            Err(ReaderFailure::Unreadable(_))
+            Err(ReaderFailure::Terminal(_))
         ));
     }
     #[test]
@@ -638,20 +535,11 @@ mod tests {
         let mut feed = service.feed.try_lock().unwrap();
         let page = json!({"actions":[
             {"addChatItemAction":{"item":{"liveChatSponsorshipsGiftPurchaseAnnouncementRenderer":{"id":"gift","header":{"liveChatSponsorshipsHeaderRenderer":{"authorName":{"simpleText":"Gifter"},"headerSubtext":{"runs":[{"text":"gave five memberships"}]}}}}}}},
-            {"addChatItemAction":{"item":{"liveChatMembershipItemRenderer":{"id":"member","authorName":{"simpleText":"Member"},"headerSubtext":{"runs":[{"text":"Member for twelve months"}]}}}}},
-            {"addChatItemAction":{"item":{"liveChatMembershipItemRenderer":{"id":"milestone","authorName":{"simpleText":"Regular"},"headerPrimaryText":{"runs":[{"text":"Member for "},{"text":"12"},{"text":" months"}]},"headerSubtext":{"simpleText":"Gold"},"message":{"runs":[{"text":"Year one"}]}}}}}
+            {"addChatItemAction":{"item":{"liveChatMembershipItemRenderer":{"id":"member","authorName":{"simpleText":"Member"},"headerSubtext":{"runs":[{"text":"Member for twelve months"}]}}}}}
         ],"timedContinuationData":{"continuation":"next"}});
         apply(&mut feed, &page, &mut 0).unwrap();
         assert_eq!(feed.snapshot.messages[0].author, "Gifter");
         assert_eq!(feed.snapshot.messages[0].text, "gave five memberships");
         assert_eq!(feed.snapshot.messages[1].text, "Member for twelve months");
-        let joined = feed.snapshot.messages[1].event.clone().unwrap();
-        assert_eq!((joined.code, joined.months), ("membership", None));
-        let milestone = feed.snapshot.messages[2].event.clone().unwrap();
-        assert_eq!(
-            (milestone.code, milestone.months, milestone.tier.as_deref()),
-            ("milestone", Some(12), Some("Gold"))
-        );
-        assert_eq!(feed.snapshot.messages[2].text, "Year one");
     }
 }

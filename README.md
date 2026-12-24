@@ -73,7 +73,6 @@ TikTok output can open TikTok LIVE Center.
 ### All your chat in one place
 
 Read Twitch, YouTube, TikTok and Kick chat together:
-- in Mora;
 - in a private OBS dock that only you can see, ahead of your delay;
 - or on your stream as a browser source.
 
@@ -94,9 +93,9 @@ shows your combined chat. Add either one to any OBS scene as a browser source fr
 ### Health, shortcuts and alerts
 
 - **Health:** one page shows every output, input and chat, and tells you what to do when one
-  isn't working. It also keeps a summary of your last stream and a history of earlier ones.
-- **Shortcuts:** keyboard shortcuts for adding delay, going back to live and each preset. They
-  work with a Stream Deck too.
+  isn't working. It also keeps a summary and the event history of your last stream.
+- **Shortcuts:** keyboard shortcuts for a 30 s, 60 s or 2 min delay, going back to live and
+  skipping ahead. They work with a Stream Deck too.
 - **Alerts:** sounds and Windows notifications when an output drops or OBS stops sending.
 
 ### Five languages
@@ -138,12 +137,12 @@ it as `setup-guide.html`.
 
 - **Something not working?** Open **Health**. It says what's wrong and what to do next.
 - **Still stuck?** [Open an issue](https://github.com/ahizechi/Mora/issues). If it helps, include
-  the report from **Settings → General → Copy support report**. Mora removes your keys from it,
+  the report from **Settings → About → Support report**. Mora removes your keys from it,
   but issues are public, so read it before you post.
-- **What changed?** Open **Settings → General → What's new**, or see the
+- **What changed?** Open **Settings → About → What's new**, or see the
   [releases](https://github.com/ahizechi/Mora/releases).
 
-Mora is free. If you'd like to support it, **Settings → General** shows an optional Solana
+Mora is free. If you'd like to support it, **Settings → About** shows an optional Solana
 (SOL) donation address.
 
 ## Build it yourself
@@ -161,16 +160,17 @@ Then:
 ```powershell
 git clone https://github.com/ahizechi/Mora.git
 cd Mora
-cargo tauri build
+cargo tauri build --no-sign
 ```
 
 The app is `target\release\mora.exe`, and its installer is in `target\release\bundle\nsis`.
-Run the tests with `cargo test --workspace`.
+`--no-sign` is needed because only official releases are signed for updates. Run the tests with
+`cargo test --workspace`.
 
-- The code here can be ahead of the latest release. [CHANGELOG.md](CHANGELOG.md) lists what has
-  changed since.
-- Your build uses the same settings and saved keys as an installed Mora, and updates itself to the
-  official releases.
+- The code here is the latest release, 3.1.0. [CHANGELOG.md](CHANGELOG.md) lists what changed in
+  each release.
+- Your build uses the same settings and saved keys as an installed Mora. If you install it, it
+  updates itself to the official releases.
 - Twitch badge sign-in needs a Client ID from your own
   [Twitch application](https://dev.twitch.tv/console/apps). Set `MORA_TWITCH_CLIENT_ID` to it
   before you build, or leave it out and the rest of Mora works as normal.

@@ -38,6 +38,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "nsis"
     ],
@@ -55,6 +56,7 @@
       "../guide/setup-guide.es.html": "setup-guide.es.html",
       "../guide/setup-guide.fr.html": "setup-guide.fr.html",
       "../guide/setup-guide.de.html": "setup-guide.de.html",
+      "../guide/setup-guide.pt-BR.html": "setup-guide.pt-BR.html",
       "../ui/fonts/Geist-Variable.woff2": "fonts/Geist-Variable.woff2",
       "../ui/fonts/GeistMono-Variable.woff2": "fonts/GeistMono-Variable.woff2"
     },

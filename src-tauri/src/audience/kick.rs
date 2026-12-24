@@ -113,8 +113,6 @@ impl Failure {
     }
 }
 
-/// How long to leave Kick alone after it refused a channel it served before.
-
 #[derive(Debug)]
 struct Channel {
     id: Option<u64>,
@@ -176,9 +174,7 @@ pub(super) async fn run(feed: &Arc<Mutex<Feed>>, channel: &str) -> Result<(), &'
         .user_agent(concat!("Mora/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| "Could not initialize the Kick connection.")?;
-    let mut failures = 0;
-    // A channel that was read once exists and answered, so a later refusal is a passing one.
-    let mut accepted = false;
+    let mut retries = 0;
     loop {
         let started = Instant::now();
         let result = async {
@@ -213,11 +209,10 @@ pub(super) async fn run(feed: &Arc<Mutex<Feed>>, channel: &str) -> Result<(), &'
             Ok(()) => return Ok(()),
             Err(failure) => failure,
         };
-        accepted |= feed.lock().await.snapshot.providers[SLOT].state == "connected";
-        if started.elapsed() >= super::SETTLED {
-            failures = 0;
+        if started.elapsed() > Duration::from_secs(120) {
+            retries = 0;
         }
-        if !failure.retry && !accepted {
+        if !failure.retry || retries == 3 {
             return Err(failure.message);
         }
         super::status(
@@ -227,60 +222,12 @@ pub(super) async fn run(feed: &Arc<Mutex<Feed>>, channel: &str) -> Result<(), &'
             "Kick connection interrupted · reconnecting…",
         )
         .await;
-        tokio::time::sleep(if failure.retry {
-            super::retry_wait(failures)
-        } else {
-            super::SLOW_RETRY
-        })
-        .await;
-        failures += 1;
-    }
-}
-
-/// Kick's channel API reports who watches while the channel is live (`livestream` is null
-/// offline). Read once a minute while the chat is connected; a failed read keeps the last count
-/// for a while.
-pub(super) async fn viewers_loop(feed: &Mutex<Feed>, channel: &str) {
-    let http = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("Mora/", env!("CARGO_PKG_VERSION")))
-        .build();
-    let Ok(http) = http else {
-        return std::future::pending().await;
-    };
-    loop {
-        // The first read follows a connection within seconds; later ones once a minute.
-        if feed.lock().await.snapshot.providers[SLOT].state != "connected" {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            continue;
-        }
-        let read = async {
-            let response = http
-                .get(format!("https://kick.com/api/v2/channels/{channel}"))
-                .send()
-                .await
-                .map_err(|_| Failure::network())?;
-            if !response.status().is_success() {
-                return Err(Failure::http(response.status().as_u16()));
-            }
-            read_json(response).await
-        };
-        let read = read.await;
-        {
-            let mut feed = feed.lock().await;
-            if feed.snapshot.providers[SLOT].state == "connected" {
-                if let Ok(value) = read {
-                    let stream = &value["livestream"];
-                    let live = stream.is_object() && stream["is_live"].as_bool() != Some(false);
-                    feed.set_viewers(SLOT, live, super::number(&stream["viewer_count"]));
-                } else {
-                    feed.viewers_failed(SLOT);
-                }
-            }
-        }
-        super::next_viewers_read(feed, SLOT, 60).await;
+        let jitter = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_millis() as u64;
+        tokio::time::sleep(Duration::from_millis((2_000 << retries) + jitter)).await;
+        retries += 1;
     }
 }
 
@@ -307,17 +254,17 @@ fn chat_fields(value: &Value) -> Option<(String, String, &str, &str)> {
     Some((id, user, name, text))
 }
 
-fn apply(feed: &mut Feed, event: &str, value: &Value, room: u64) {
+fn apply(feed: &mut Feed, event: &str, value: &Value, room: u64) -> Result<(), Failure> {
     match event {
         "App\\Events\\ChatMessageEvent" => {
             if value.get("chatroom_id").is_some()
                 && super::number(&value["chatroom_id"]) != Some(room)
             {
-                return;
+                return Ok(());
             }
             let Some((id, user, name, text)) = chat_fields(value) else {
                 feed.skip_malformed(SLOT);
-                return;
+                return Ok(());
             };
             let identity = super::identity::kick(&value["sender"]);
             feed.push_identity("kick", &id, &user, name, text, identity);
@@ -359,11 +306,11 @@ fn apply(feed: &mut Feed, event: &str, value: &Value, room: u64) {
             if value.get("chatroom_id").is_some()
                 && super::number(&value["chatroom_id"]) != Some(room)
             {
-                return;
+                return Ok(());
             }
             let Some(name) = value["username"].as_str() else {
                 feed.skip_malformed(SLOT);
-                return;
+                return Ok(());
             };
             let id = identifier(&value["id"])
                 .unwrap_or_else(|| format!("sub:{room}:{name}:{}", value["created_at"]));
@@ -379,7 +326,7 @@ fn apply(feed: &mut Feed, event: &str, value: &Value, room: u64) {
         "App\\Events\\MessageDeletedEvent" => {
             let Some(id) = identifier(&value["message"]["id"]) else {
                 feed.skip_malformed(SLOT);
-                return;
+                return Ok(());
             };
             feed.snapshot
                 .messages
@@ -388,13 +335,14 @@ fn apply(feed: &mut Feed, event: &str, value: &Value, room: u64) {
         "App\\Events\\UserBannedEvent" => {
             let Some(user) = identifier(&value["user"]["id"]) else {
                 feed.skip_malformed(SLOT);
-                return;
+                return Ok(());
             };
             feed.remove_author("kick", &user);
         }
         "App\\Events\\ChatroomClearEvent" => feed.snapshot.messages.retain(|m| m.source != "kick"),
         _ => {} // No images, emote fetches, gifts or other provider actions.
     }
+    Ok(())
 }
 
 async fn send<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
@@ -453,21 +401,8 @@ async fn session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 if text.len() > MAX_BODY {
                     return Err(Failure::protocol());
                 }
-                let packet: Value = match serde_json::from_str(&text) {
-                    Ok(packet) => packet,
-                    Err(_) if joined => {
-                        feed.lock().await.skip_malformed(SLOT);
-                        continue;
-                    }
-                    Err(_) => return Err(Failure::protocol()),
-                };
-                let Some(event) = packet["event"].as_str() else {
-                    if !joined {
-                        return Err(Failure::protocol());
-                    }
-                    feed.lock().await.skip_malformed(SLOT);
-                    continue;
-                };
+                let packet: Value = serde_json::from_str(&text).map_err(|_| Failure::protocol())?;
+                let event = packet["event"].as_str().ok_or_else(Failure::protocol)?;
                 match event {
                     "pusher:connection_established" if !established => {
                         let payload = data(&packet)?;
@@ -512,11 +447,7 @@ async fn session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                                     | "App\\Events\\SubscriptionEvent"
                             )
                         {
-                            let mut feed = feed.lock().await;
-                            match data(&packet) {
-                                Ok(value) => apply(&mut feed, event, &value, room),
-                                Err(_) => feed.skip_malformed(SLOT),
-                            }
+                            apply(&mut *feed.lock().await, event, &data(&packet)?, room)?;
                         } else if joined && event.starts_with("App\\Events\\") {
                             feed.lock().await.unknown_event(SLOT);
                         }
@@ -594,12 +525,7 @@ mod tests {
     async fn native_emotes_replies_and_subscriptions_are_cards() {
         let service = super::super::Service::new();
         let mut feed = service.feed.lock().await;
-        apply(
-            &mut feed,
-            "App\\Events\\ChatMessageEvent",
-            &json!({"id":"one","chatroom_id":42,"sender":{"id":7,"username":"Viewer"},"content":"Hi [emote:123:Wave]","type":"reply","metadata":{"original_sender":{"username":"Mod"},"original_message":{"content":"Earlier"}}}),
-            42,
-        );
+        apply(&mut feed,"App\\Events\\ChatMessageEvent",&json!({"id":"one","chatroom_id":42,"sender":{"id":7,"username":"Viewer"},"content":"Hi [emote:123:Wave]","type":"reply","metadata":{"original_sender":{"username":"Mod"},"original_message":{"content":"Earlier"}}}),42).unwrap();
         let entry = feed.snapshot.messages.back().unwrap();
         assert_eq!(entry.text, "Hi [emote:123:Wave]");
         assert!(entry
@@ -607,19 +533,15 @@ mod tests {
             .iter()
             .any(|part| part.kind == "emote" && part.text == "Wave"));
         assert_eq!(entry.reply.as_ref().unwrap().author, "Mod");
-        apply(
-            &mut feed,
-            "App\\Events\\ChatMessageEvent",
-            &json!({"id":"renew","chatroom_id":42,"sender":{"id":8,"username":"Supporter"},"content":"back again","type":"celebration","metadata":{"celebration":{"type":"subscription_renewed","total_months":8}}}),
-            42,
-        );
+        apply(&mut feed,"App\\Events\\ChatMessageEvent",&json!({"id":"renew","chatroom_id":42,"sender":{"id":8,"username":"Supporter"},"content":"back again","type":"celebration","metadata":{"celebration":{"type":"subscription_renewed","total_months":8}}}),42).unwrap();
         assert_eq!(feed.snapshot.messages.back().unwrap().kind, "sub");
         apply(
             &mut feed,
             "App\\Events\\SubscriptionEvent",
             &json!({"id":"sub-one","chatroom_id":42,"username":"Supporter","months":3}),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.back().unwrap().kind, "sub");
     }
     use crate::audience::{Connect, Service};
@@ -677,61 +599,69 @@ mod tests {
             "App\\Events\\ChatMessageEvent",
             &chat("one", 7),
             42,
-        );
+        )
+        .unwrap();
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("one", 7),
             42,
-        );
+        )
+        .unwrap();
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("two", 8),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.len(), 5);
         apply(
             &mut feed,
             "App\\Events\\UserBannedEvent",
             &json!({"user":{"id":7}}),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.len(), 4);
         apply(
             &mut feed,
             "App\\Events\\MessageDeletedEvent",
             &json!({"message":{"id":"two"}}),
             42,
-        );
+        )
+        .unwrap();
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("two", 8),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.len(), 3);
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("three", 9),
             42,
-        );
-        apply(&mut feed, "App\\Events\\ChatroomClearEvent", &json!({}), 42);
+        )
+        .unwrap();
+        apply(&mut feed, "App\\Events\\ChatroomClearEvent", &json!({}), 42).unwrap();
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("three", 9),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.len(), 3);
         apply(
             &mut feed,
             "App\\Events\\ChatMessageEvent",
             &chat("wrong-room", 10),
             99,
-        );
-
+        )
+        .unwrap();
         assert_eq!(feed.snapshot.messages.len(), 3);
     }
 

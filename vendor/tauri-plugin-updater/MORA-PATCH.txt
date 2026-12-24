@@ -10,13 +10,8 @@ Runtime changes: src/updater.rs checks ShellExecuteW's returned status before
 running shutdown hooks or exiting. A result <= 32 returns the new
 WindowsInstallerLaunch error from src/error.rs, allowing Mora's existing
 fail_install handler to release its update gate and restore the idle listener.
-The installer arguments, target selection, signing keys and update endpoint are
-unchanged.
-
-After the signature is verified, the version in its signed comment must be the
-version the feed offered. A feed cannot pass an old signed installer off as a
-new one. Every installer therefore has to be signed with a version:
-`tauri signer sign --app-version`.
+The verified download, signature verification, installer arguments, target
+selection, signing keys and update endpoint are unchanged.
 
 Successful launch means only shell acceptance, not completed installation.
 The shutdown hook now runs after accepted launch, immediately before exit.

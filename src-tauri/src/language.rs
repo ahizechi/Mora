@@ -8,6 +8,7 @@ pub enum Language {
     Spanish,
     French,
     German,
+    BrazilianPortuguese,
 }
 
 impl Language {
@@ -16,6 +17,7 @@ impl Language {
             Some("es") => Self::Spanish,
             Some("fr") => Self::French,
             Some("de") => Self::German,
+            Some("pt-BR") => Self::BrazilianPortuguese,
             _ => Self::English,
         }
     }
@@ -25,6 +27,7 @@ impl Language {
             Self::Spanish => "es",
             Self::French => "fr",
             Self::German => "de",
+            Self::BrazilianPortuguese => "pt-BR",
         }
     }
     pub fn guide_filename(self) -> &'static str {
@@ -33,6 +36,7 @@ impl Language {
             Self::Spanish => "setup-guide.es.html",
             Self::French => "setup-guide.fr.html",
             Self::German => "setup-guide.de.html",
+            Self::BrazilianPortuguese => "setup-guide.pt-BR.html",
         }
     }
     fn catalogue(self) -> Option<&'static str> {
@@ -41,6 +45,7 @@ impl Language {
             Self::Spanish => include_str!("../../ui/locales/es.js"),
             Self::French => include_str!("../../ui/locales/fr.js"),
             Self::German => include_str!("../../ui/locales/de.js"),
+            Self::BrazilianPortuguese => include_str!("../../ui/locales/pt-BR.js"),
         })
     }
     /// Native text outside the webview (the tray menu) in the panel's own translation, so the
@@ -85,7 +90,7 @@ mod tests {
     #[test]
     fn selected_guide_and_catalogue_follow_the_launch_language() {
         let source = r#"<html lang="en"><script>/*__MORA_CATALOGUE__*/</script></html>"#;
-        for code in ["en", "es", "fr", "de"] {
+        for code in ["en", "es", "fr", "de", "pt-BR"] {
             let lang = Language::from_code(Some(code));
             assert_eq!(lang.code(), code);
             let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -102,12 +107,10 @@ mod tests {
             assert!(page.contains(&format!(r#"<html lang="{code}">"#)));
         }
         assert_eq!(Language::from_code(Some("../unknown")), Language::English);
-        // Shipped up to 3.1.0: a saved choice of it now opens Mora in English.
-        assert_eq!(Language::from_code(Some("pt-BR")), Language::English);
     }
     #[test]
     fn native_text_reads_the_panel_catalogue() {
-        assert_eq!(Language::German.text("Back to live"), "Zurück zu Live");
+        assert_eq!(Language::German.text("Back to live"), "Zurück zum Livebild");
         assert_eq!(Language::English.text("Back to live"), "Back to live");
         assert_eq!(
             Language::French.text("not a catalogue entry"),

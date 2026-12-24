@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
 
-pub(super) const TOKEN_ACCOUNT: &str = "audience-dock-token-v1";
+const TOKEN_ACCOUNT: &str = "audience-dock-token-v1";
 fn ports() -> [u16; 3] {
     let base = crate::flavour::config().chat_port;
     [base, base + 1, base + 2]
@@ -64,8 +64,6 @@ impl TokenStore for MemoryStore {
 #[derive(Clone, Serialize)]
 pub(crate) struct DockInfo {
     pub(crate) link: String,
-    /// The viewers dock: the same token on its own waiting page.
-    pub(crate) viewers_link: String,
     pub(crate) look: &'static str,
     pub(crate) port: Option<u16>,
 }
@@ -81,18 +79,7 @@ struct Web {
     session: String,
     feed: Arc<Mutex<Feed>>,
     look: Arc<RwLock<&'static str>>,
-    delay_secs: Arc<AtomicI64>,
-}
-
-impl Web {
-    /// The token lock is held only for the check: a slow image must not hold up a new link.
-    async fn authorised(&self, headers: &HeaderMap, query: &QueryToken) -> bool {
-        self.token
-            .read()
-            .await
-            .as_deref()
-            .is_some_and(|token| crate::loopback::guard(headers, query.token.as_deref(), token))
-    }
+    delay_ms: Arc<AtomicI64>,
 }
 
 pub(super) struct Dock {
@@ -102,7 +89,7 @@ pub(super) struct Dock {
     session: String,
     error: StdMutex<Option<String>>,
     look: Arc<RwLock<&'static str>>,
-    delay_secs: Arc<AtomicI64>,
+    delay_ms: Arc<AtomicI64>,
     runtime: Mutex<Option<Runtime>>,
     rotation: Mutex<()>,
     waiting_path: StdMutex<Option<PathBuf>>,
@@ -119,9 +106,7 @@ impl Dock {
                 {
                     return Ok(token);
                 }
-                return Err(
-                    "The saved dock link is invalid. Make a new link in Chat, under Dock.".into(),
-                );
+                return Err("The saved dock link is invalid. Make a new link in Overlays.".into());
             }
             let token = streamshift_relay::gen_publish_token();
             store.save(&token)?;
@@ -138,7 +123,7 @@ impl Dock {
             session: streamshift_relay::gen_publish_token(),
             error: StdMutex::new(error),
             look: Arc::new(RwLock::new("dark")),
-            delay_secs: Arc::new(AtomicI64::new(0)),
+            delay_ms: Arc::new(AtomicI64::new(0)),
             runtime: Mutex::new(None),
             rotation: Mutex::new(()),
             waiting_path: StdMutex::new(None),
@@ -146,48 +131,22 @@ impl Dock {
         }
     }
 
-    /// Write the chat dock's waiting shell at `path` and the viewers dock's beside it. OBS
-    /// loads these files; each frames its page from Mora once Mora answers.
     pub fn write_waiting_page(&self, path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(path.parent().ok_or("Could not locate Mora app data.")?)
             .map_err(|_| "Could not create Mora app data for the dock.")?;
-        let ports = serde_json::to_string(&match self.bound_port.load(Ordering::Acquire) {
-            0 => vec![],
-            port => vec![port],
-        })
-        .map_err(|_| "Could not form dock ports.")?;
-        // The shell shows before the dock loads, so it wears the same look. A write racing
-        // a look change keeps dark; set_look rewrites the page once it has the new look.
-        let look = self.look.try_read().map(|look| *look).unwrap_or("dark");
-        for (file, name, route, waiting) in [
-            (
-                path.to_owned(),
-                "Mora chat",
-                "/dock",
-                "Open Mora and your chats appear here.",
-            ),
-            (
-                viewers_path(path),
-                "Mora viewers",
-                "/viewers",
-                "Open Mora and your viewer counts appear here.",
-            ),
-        ] {
-            let page = self
-                .language
-                .page(include_str!(concat!(env!("OUT_DIR"), "/waiting.html")))
-                .replace("__GEIST_FONT__", font_url())
-                .replace("__DOCK_LOOK__", look)
-                .replace("__DOCK_NAME__", name)
-                .replace("__DOCK_ROUTE__", route)
-                .replace("__DOCK_WAITING__", waiting)
-                .replace("__DOCK_PORTS__", &ports);
-            // OBS may load the page at any moment, so it is swapped in whole; where Windows
-            // refuses the swap (OBS has it open), writing in place still works.
-            crate::files::atomic_replace(&file, page.as_bytes())
-                .or_else(|_| std::fs::write(&file, page))
-                .map_err(|_| "Could not save the dock waiting page.")?;
-        }
+        let waiting = self
+            .language
+            .page(include_str!(concat!(env!("OUT_DIR"), "/waiting.html")))
+            .replace("__GEIST_FONT__", font_url())
+            .replace(
+                "__DOCK_PORTS__",
+                &serde_json::to_string(&match self.bound_port.load(Ordering::Acquire) {
+                    0 => vec![],
+                    port => vec![port],
+                })
+                .map_err(|_| "Could not form dock ports.")?,
+            );
+        std::fs::write(path, waiting).map_err(|_| "Could not save the dock waiting page.")?;
         *self.waiting_path.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_owned());
         Ok(())
     }
@@ -232,13 +191,11 @@ impl Dock {
             session: self.session.clone(),
             feed,
             look: self.look.clone(),
-            delay_secs: self.delay_secs.clone(),
+            delay_ms: self.delay_ms.clone(),
         });
         let router = axum::Router::new()
             .route("/dock", get(page))
             .route("/state", get(state))
-            .route("/viewers", get(viewers_page))
-            .route("/viewers/state", get(viewers_state))
             .route("/e/{key}", get(emote))
             .fallback(crate::loopback::not_found)
             .with_state(web);
@@ -272,15 +229,11 @@ impl Dock {
             .await
             .clone()
             .ok_or("The dock link is unavailable.")?;
-        let link = |file: &Path| -> Result<String, String> {
-            let mut url =
-                reqwest::Url::from_file_path(file).map_err(|_| "Could not form the dock link.")?;
-            url.query_pairs_mut().append_pair("token", &token);
-            Ok(url.into())
-        };
+        let mut url =
+            reqwest::Url::from_file_path(path).map_err(|_| "Could not form the dock link.")?;
+        url.query_pairs_mut().append_pair("token", &token);
         Ok(DockInfo {
-            link: link(&path)?,
-            viewers_link: link(&viewers_path(&path))?,
+            link: url.into(),
             look: *self.look.read().await,
             port: self.runtime.lock().await.as_ref().map(|r| r.port),
         })
@@ -308,24 +261,11 @@ impl Dock {
     }
 
     pub async fn set_look(&self, look: &str) -> Result<(), String> {
-        let look = match look {
+        *self.look.write().await = match look {
             "dark" => "dark",
             "light" => "light",
             _ => return Err("Choose Dark or Light for the dock.".into()),
         };
-        let changed = std::mem::replace(&mut *self.look.write().await, look) != look;
-        let path = self
-            .waiting_path
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(path) = path.filter(|_| changed) {
-            // The look is already applied to the live dock; a stale shell only costs the
-            // colour of the waiting message until Mora next writes it.
-            if let Err(error) = self.write_waiting_page(&path) {
-                tracing::warn!(%error, "dock waiting page keeps its previous look");
-            }
-        }
         Ok(())
     }
 
@@ -335,13 +275,7 @@ impl Dock {
     }
 
     pub fn set_delay_ms(&self, value: i64) {
-        // The delay badge's margin: a steady delay near a half second must not flash the pill.
-        let value = value.max(0);
-        let shown = self.delay_secs.load(Ordering::Relaxed);
-        if value == 0 || (value - shown * 1000).abs() >= 650 {
-            self.delay_secs
-                .store(value.saturating_add(500) / 1000, Ordering::Relaxed);
-        }
+        self.delay_ms.store(value.max(0), Ordering::Relaxed);
     }
     pub async fn token(&self) -> Option<String> {
         self.token.read().await.clone()
@@ -375,13 +309,6 @@ fn font_url() -> &'static str {
 fn dock_page() -> &'static str {
     include_str!(concat!(env!("OUT_DIR"), "/dock.html"))
 }
-fn viewers_page_html() -> &'static str {
-    include_str!(concat!(env!("OUT_DIR"), "/viewers.html"))
-}
-/// The viewers dock's waiting shell sits beside the chat dock's.
-fn viewers_path(chat: &Path) -> PathBuf {
-    chat.with_file_name("viewers.html")
-}
 fn expired_page() -> &'static str {
     include_str!(concat!(env!("OUT_DIR"), "/expired.html"))
 }
@@ -397,23 +324,7 @@ async fn page(
     headers_in: HeaderMap,
     Query(q): Query<QueryToken>,
 ) -> Response {
-    guarded_page(&web, &headers_in, &q, dock_page()).await
-}
-async fn viewers_page(
-    State(web): State<Arc<Web>>,
-    headers_in: HeaderMap,
-    Query(q): Query<QueryToken>,
-) -> Response {
-    guarded_page(&web, &headers_in, &q, viewers_page_html()).await
-}
-/// A dock page for its token, or the expired page in the dock's look.
-async fn guarded_page(
-    web: &Web,
-    headers_in: &HeaderMap,
-    q: &QueryToken,
-    html: &'static str,
-) -> Response {
-    if !crate::loopback::request_origin_ok(headers_in) {
+    if !crate::loopback::request_origin_ok(&headers_in) {
         return crate::loopback::forbidden();
     }
     let token = web.token.read().await;
@@ -422,17 +333,14 @@ async fn guarded_page(
             .as_deref()
             .is_some_and(|v| crate::loopback::ct_eq(t, v))
     }) {
-        let look = *web.look.read().await;
         return (
             StatusCode::FORBIDDEN,
             headers(),
-            web.language
-                .page(expired_page())
-                .replace("__DOCK_LOOK__", look),
+            web.language.page(expired_page()),
         )
             .into_response();
     }
-    (headers(), web.language.page(html)).into_response()
+    (headers(), web.language.page(dock_page())).into_response()
 }
 
 async fn state(
@@ -440,62 +348,27 @@ async fn state(
     headers_in: HeaderMap,
     Query(q): Query<QueryToken>,
 ) -> Response {
-    if !web.authorised(&headers_in, &q).await {
+    let token = web.token.read().await;
+    if !q.token.as_deref().is_some_and(|t| {
+        token
+            .as_deref()
+            .is_some_and(|v| crate::loopback::guard(&headers_in, Some(t), v))
+    }) {
         return crate::loopback::forbidden();
     }
     let feed = web.feed.lock().await;
     let update = feed.update(q.after, LIMIT, "dock");
-    // The page inside OBS gets what it draws and nothing else the panel knows.
-    let settings = &update.settings;
-    let shown = serde_json::json!({
-        "providers": update.providers, "messages": update.messages, "retained": update.retained,
-        "cursor": update.cursor, "identity_revision": update.identity_revision,
-        "name_style": update.name_style, "hidden_dock": update.hidden_dock,
-        "settings": {"dock_text": settings.dock_text, "highlight_name": settings.highlight_name,
-            "highlight_words": settings.highlight_words, "emote_providers": settings.emote_providers},
-    });
-    let look = *web.look.read().await;
-    let delay_secs = web.delay_secs.load(Ordering::Relaxed);
-    let body =
-        serde_json::json!({"feed":shown,"look":look,"delay_secs":delay_secs,"session":web.session.as_str()})
-            .to_string();
-    (crate::loopback::json_headers(), body).into_response()
-}
-/// The viewers dock's state: each platform Mora streams to and what it last reported.
-async fn viewers_state(
-    State(web): State<Arc<Web>>,
-    headers_in: HeaderMap,
-    Query(q): Query<QueryToken>,
-) -> Response {
-    if !web.authorised(&headers_in, &q).await {
-        return crate::loopback::forbidden();
-    }
-    let feed = web.feed.lock().await;
-    // The platforms Mora streams to (outputs, not chats); each one's chat names
-    // the channel whose viewers are read.
-    let platforms: Vec<_> = feed
+    let channels: Vec<String> = feed
         .snapshot
         .providers
         .iter()
-        .zip(feed.shown_viewers())
-        .zip(feed.air.dropped)
-        .filter(|((p, _), _)| feed.stream_outputs.contains(&p.source))
-        .map(|((p, v), dropped)| {
-            if p.channel.is_none() || matches!(p.state, "disabled" | "disconnected") {
-                serde_json::json!({"source":p.source,"state":"no_chat","live":null,"count":null,"dropped":dropped})
-            } else {
-                serde_json::json!({"source":p.source,"state":p.state,"live":v.live,"count":v.count,"uncounted":v.uncounted(),"dropped":dropped})
-            }
-        })
+        .filter_map(|p| p.channel.clone())
         .collect();
-    let show = feed.settings.viewers_show.as_deref().unwrap_or("both");
-    // Elapsed at this response, so the page's clock needs no shared wall time.
-    let uptime_ms = feed
-        .air
-        .since
-        .map(|since| since.elapsed().as_millis() as u64);
-    let body = serde_json::json!({"platforms":platforms,"show":show,"text":feed.settings.dock_text,"uptime_ms":uptime_ms,"look":*web.look.read().await})
-        .to_string();
+    let look = *web.look.read().await;
+    let delay_secs = web.delay_ms.load(Ordering::Relaxed).saturating_add(500) / 1000;
+    let body =
+        serde_json::json!({"feed":update,"look":look,"delay_secs":delay_secs,"channels":channels,"session":web.session.as_str()})
+            .to_string();
     (crate::loopback::json_headers(), body).into_response()
 }
 async fn emote(
@@ -504,7 +377,12 @@ async fn emote(
     headers_in: HeaderMap,
     Query(q): Query<QueryToken>,
 ) -> Response {
-    if !web.authorised(&headers_in, &q).await {
+    let token = web.token.read().await;
+    if !q.token.as_deref().is_some_and(|t| {
+        token
+            .as_deref()
+            .is_some_and(|v| crate::loopback::guard(&headers_in, Some(t), v))
+    }) {
         return crate::loopback::forbidden();
     }
     match super::image_for(&web.feed, &key).await {
@@ -525,48 +403,14 @@ async fn emote(
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn waiting_page_wears_the_dock_look_and_follows_a_change() {
-        let dock = Dock::new(Arc::new(MemoryStore::default()));
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-waiting-look-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
-        dock.write_waiting_page(&path).unwrap();
-        let page = std::fs::read_to_string(&path).unwrap();
-        assert!(page.contains(r#"<body data-look="dark">"#) && !page.contains("__DOCK_LOOK__"));
-        assert!(page.contains("<title>Mora chat</title>") && page.contains("}/dock?`"));
-        let viewers = std::fs::read_to_string(viewers_path(&path)).unwrap();
-        assert!(viewers.contains("<title>Mora viewers</title>") && viewers.contains("}/viewers?`"));
-        assert!(!viewers.contains("__DOCK_"), "every placeholder is filled");
-        let info = dock.info().await.unwrap();
-        assert!(info.viewers_link.contains("viewers.html?token="));
-        assert_eq!(
-            info.viewers_link.split_once('?').unwrap().1,
-            info.link.split_once('?').unwrap().1
-        );
-        dock.set_look("light").await.unwrap();
-        let page = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            page.contains(r#"<body data-look="light">"#),
-            "the shell kept the old look"
-        );
-        let viewers = std::fs::read_to_string(viewers_path(&path)).unwrap();
-        assert!(viewers.contains(r#"<body data-look="light">"#));
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-    #[tokio::test]
     async fn token_survives_restart_and_rotation_revokes_old_link_on_both_routes() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let store = Arc::new(MemoryStore::default());
         let first = Dock::new(store.clone());
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-waiting-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
+        let path = std::env::temp_dir().join(format!(
+            "mora-waiting-{}.html",
+            streamshift_relay::gen_publish_token()
+        ));
         first.write_waiting_page(&path).unwrap();
         let old = first.info().await.unwrap().link;
         let next = Dock::new(store.clone());
@@ -592,9 +436,6 @@ mod tests {
             skipped_events: [0; 4],
             unknown_events: [0; 4],
             tiktok_last_issue: None,
-            viewers: Default::default(),
-            youtube_video: None,
-            air: Default::default(),
             gift_batches: std::collections::VecDeque::new(),
             stream_outputs: Vec::new(),
             settings: super::super::settings::ChatSettings::default(),
@@ -667,79 +508,7 @@ mod tests {
             .unwrap();
         assert_eq!(view["feed"]["messages"].as_array().unwrap().len(), 200);
         assert_eq!(view["delay_secs"], 30);
-        // A steady delay wobbling around a half second keeps its number; a real change shows.
-        for (ms, shown) in [
-            (30_480, 30),
-            (30_560, 30),
-            (30_700, 31),
-            (30_440, 31),
-            (0, 0),
-        ] {
-            next.set_delay_ms(ms);
-            assert_eq!(next.delay_secs.load(Ordering::Relaxed), shown, "{ms} ms");
-        }
-        assert_eq!(view["feed"]["providers"][0]["channel"], "mora_fixture");
-        assert!(view["feed"]["settings"]["dock_text"].is_string());
-        assert!(
-            view["feed"]["stream_policy"].is_null() && view["feed"]["emote_status"].is_null(),
-            "the page in OBS gets only what it draws"
-        );
-        // The viewers dock shares the token: its page, then each chat's platform and count.
-        let viewers_page = client
-            .get(format!("http://127.0.0.1:{port}/viewers?token={old_token}"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(viewers_page.status(), 200);
-        assert!(viewers_page
-            .text()
-            .await
-            .unwrap()
-            .contains("/viewers/state"));
-        let viewers_state = format!("http://127.0.0.1:{port}/viewers/state?token={old_token}");
-        {
-            let mut current = feed.lock().await;
-            current.set_viewers(0, true, Some(842));
-            current.air = super::super::Air {
-                since: std::time::Instant::now().checked_sub(std::time::Duration::from_secs(65)),
-                dropped: [true, false, false, false],
-            };
-            current.snapshot.providers[3].channel = Some("kick_fixture".into());
-            current.snapshot.providers[3].state = "connected";
-            current.stream_outputs = vec!["twitch", "youtube", "custom"];
-        }
-        let viewers: serde_json::Value = client
-            .get(&viewers_state)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(
-            viewers["platforms"],
-            serde_json::json!([
-                {"source":"twitch","state":"connected","live":true,"count":842,"uncounted":false,"dropped":true},
-                {"source":"youtube","state":"no_chat","live":null,"count":null,"dropped":false}
-            ]),
-            "the dock follows the outputs: a chat with no output is left out, an output with no chat says so"
-        );
-        let uptime = viewers["uptime_ms"].as_u64().unwrap();
-        assert!(
-            (65_000..70_000).contains(&uptime),
-            "uptime is Mora's on-air time: {uptime}"
-        );
-        assert_eq!(viewers["show"], "both");
-        assert_eq!(viewers["text"], "M");
-        assert_eq!(
-            client
-                .get(format!("http://127.0.0.1:{port}/viewers/state?token=wrong"))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            403
-        );
+        assert_eq!(view["channels"][0], "mora_fixture");
         let fresh = next.rotate().await.unwrap().link;
         assert_ne!(fresh, old);
         let replaced = client.get(&dock).send().await.unwrap();
@@ -750,10 +519,6 @@ mod tests {
             .unwrap()
             .contains("This dock link was replaced"));
         assert_eq!(client.get(&state).send().await.unwrap().status(), 403);
-        assert_eq!(
-            client.get(&viewers_state).send().await.unwrap().status(),
-            403
-        );
         let new_token = reqwest::Url::parse(&fresh)
             .unwrap()
             .query_pairs()
@@ -793,24 +558,22 @@ mod tests {
                 403
             );
         }
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
     async fn saved_waiting_page_contains_no_token_or_chat_data() {
         let dock = Dock::new(Arc::new(MemoryStore::default()));
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-waiting-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
+        let path = std::env::temp_dir().join(format!(
+            "mora-waiting-{}.html",
+            streamshift_relay::gen_publish_token()
+        ));
         dock.write_waiting_page(&path).unwrap();
         let bytes = std::fs::read_to_string(&path).unwrap();
         let token = dock.token().await.unwrap();
         assert!(!bytes.contains(&token) && !bytes.contains("SENTINEL_CHAT_TEXT"));
         assert!(bytes.contains("Waiting for Mora"));
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
@@ -861,19 +624,17 @@ mod tests {
     async fn an_invalid_saved_token_is_not_silently_replaced() {
         let store = Arc::new(MemoryStore(std::sync::Mutex::new(Some("damaged".into()))));
         let dock = Dock::new(store.clone());
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-waiting-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
+        let path = std::env::temp_dir().join(format!(
+            "mora-waiting-{}.html",
+            streamshift_relay::gen_publish_token()
+        ));
         dock.write_waiting_page(&path).unwrap();
         assert!(dock.info().await.is_err());
         assert_eq!(store.load().unwrap().as_deref(), Some("damaged"));
         let new = dock.rotate().await.unwrap();
         assert!(new.link.contains("token=ss-"));
         assert_ne!(store.load().unwrap().as_deref(), Some("damaged"));
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
     #[tokio::test]
     async fn fallback_waiting_page_only_targets_the_bound_port() {
@@ -882,12 +643,10 @@ mod tests {
             .unwrap();
         let foreign_port = foreign.local_addr().unwrap().port();
         let dock = Dock::new(Arc::new(MemoryStore::default()));
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-waiting-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
+        let path = std::env::temp_dir().join(format!(
+            "mora-waiting-{}.html",
+            streamshift_relay::gen_publish_token()
+        ));
         dock.write_waiting_page(&path).unwrap();
         assert!(std::fs::read_to_string(&path)
             .unwrap()
@@ -905,7 +664,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
     #[tokio::test]
     async fn concurrent_rotations_keep_disk_and_served_token_together() {
@@ -935,15 +694,13 @@ mod tests {
             overlapped: AtomicBool::new(false),
         });
         let dock = Dock::new(store.clone());
-        let path = std::env::temp_dir()
-            .join(format!(
-                "mora-rotation-{}",
-                streamshift_relay::gen_publish_token()
-            ))
-            .join("dock.html");
+        let path = std::env::temp_dir().join(format!(
+            "mora-rotation-{}.html",
+            streamshift_relay::gen_publish_token()
+        ));
         dock.write_waiting_page(&path).unwrap();
         let (first, second) = tokio::join!(dock.rotate(), dock.rotate());
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
         first.unwrap();
         second.unwrap();
         assert_eq!(store.load().unwrap(), dock.token().await);

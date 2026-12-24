@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Como configurar o Mora</title>
+<style>
+@font-face { font-family: Geist; src: url("fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  color-scheme: light;
+  --bg: #fafafa; --surface: #ffffff; --text: #151619; --muted: #5d5f69; --field: #f0f0f3; --edge: #dcdde2;
+  --iris: #4b4bd0; --iris-soft: rgba(84, 84, 214, 0.08); --warn: #895000; --warn-soft: rgba(196, 128, 0, 0.09);
+  --sans: Geist, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d0d0f; --surface: #141417; --text: #ededf0; --muted: #a3a5b0; --field: #1c1c21; --edge: #2c2d33;
+    --iris: #a9aaff; --iris-soft: rgba(130, 130, 250, 0.1); --warn: #f0b04a; --warn-soft: rgba(240, 176, 74, 0.09);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0d0f; --surface: #141417; --text: #ededf0; --muted: #a3a5b0; --field: #1c1c21; --edge: #2c2d33;
+  --iris: #a9aaff; --iris-soft: rgba(130, 130, 250, 0.1); --warn: #f0b04a; --warn-soft: rgba(240, 176, 74, 0.09);
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 32px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.7 var(--sans); -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 64px 32px 112px; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 64px; }
+
+/* Contents */
+nav { position: sticky; top: 40px; align-self: start; font-size: 14px; }
+nav strong { display: block; font-size: 15px; margin-bottom: 16px; }
+nav ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: n; }
+nav li { counter-increment: n; margin: 0; }
+nav a { display: flex; gap: 10px; padding: 5px 0; color: var(--muted); text-decoration: none; }
+nav a::before { content: counter(n); min-width: 16px; font-variant-numeric: tabular-nums; opacity: 0.65; }
+nav a:hover { color: var(--text); }
+nav .optional-start { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--edge); }
+
+/* Text */
+main { min-width: 0; max-width: 700px; }
+h1 { font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 16px; }
+.lead { font-size: 17px; color: var(--muted); margin: 0 0 40px; }
+section { margin-top: 88px; }
+h2 { display: flex; align-items: center; gap: 14px; font-size: 24px; line-height: 1.25; letter-spacing: -0.015em; margin: 0 0 12px; }
+h2 .num { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--iris-soft); color: var(--iris); font-size: 16px; }
+.intro { color: var(--muted); margin: 0 0 28px; }
+h3 { font-size: 17px; margin: 48px 0 14px; }
+p, ul, table { margin: 0 0 18px; }
+ul { padding-left: 22px; }
+ul > li { margin: 8px 0; }
+b { font-weight: 600; }
+a { color: var(--iris); text-underline-offset: 2px; }
+code { font: 14px var(--mono); background: var(--field); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+kbd { font: 13px var(--mono); background: var(--field); border: 1px solid var(--edge); border-bottom-width: 2px; padding: 1px 6px; border-radius: 5px; }
+.optional { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--edge); border-radius: 99px; padding: 2px 10px; letter-spacing: 0; }
+
+/* Numbered steps */
+ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0 0 28px; display: grid; gap: 22px; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 46px; margin: 0; }
+ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--edge); color: var(--muted); font-size: 13px; font-weight: 600; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+ol.steps > li > p { margin: 6px 0 0; }
+ol.steps ol, ol.steps ul { margin: 10px 0 0; }
+ol.steps ol { padding-left: 22px; }
+ol.steps ol > li, ol.steps ul > li { margin: 6px 0; }
+.step-title { display: block; font-weight: 600; }
+
+/* Notes and warnings */
+.callout { margin: 28px 0; padding: 16px 20px; border-radius: 12px; background: var(--field); font-size: 15px; }
+.callout.warn { background: var(--warn-soft); }
+.callout > :last-child { margin-bottom: 0; }
+.callout ul { margin: 0; }
+.callout li { margin: 6px 0; }
+
+/* How it fits together */
+.flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 12px; margin: 0 0 40px; }
+.flow-step { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 14px 16px; height: 100%; }
+.flow-step b { display: block; }
+.flow-step span { display: block; font-size: 14px; color: var(--muted); line-height: 1.5; margin-top: 2px; }
+.flow-step.mora { border-color: var(--iris); }
+.flow-arrow { color: var(--muted); font-size: 18px; }
+
+/* Cards and tables */
+.card { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 20px 24px; margin: 0 0 24px; }
+.card h3 { margin: 0 0 12px; }
+.card ul { margin: 0; }
+.table { border: 1px solid var(--edge); border-radius: 12px; overflow-x: auto; margin: 0 0 28px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.6; margin: 0; }
+th, td { text-align: left; vertical-align: top; padding: 14px 18px; border-bottom: 1px solid var(--edge); }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; background: var(--field); }
+td:first-child { width: 40%; }
+.table.terms td:first-child { width: 150px; }
+.checklist { list-style: none; padding: 0; margin: 0; }
+.checklist li { position: relative; padding-left: 30px; margin: 10px 0; }
+.checklist li::before { content: "✓"; position: absolute; left: 4px; color: var(--iris); font-weight: 600; }
+
+@media (max-width: 860px) {
+  .wrap { display: block; padding: 40px 20px 80px; }
+  nav { position: static; margin-bottom: 40px; padding-bottom: 24px; border-bottom: 1px solid var(--edge); }
+  nav strong { display: none; }
+  nav ol { grid-template-columns: 1fr 1fr; column-gap: 24px; }
+  nav .optional-start { margin-top: 0; padding-top: 5px; border-top: 0; }
+  h1 { font-size: 29px; }
+  section { margin-top: 72px; }
+}
+@media (max-width: 600px) {
+  .flow { grid-template-columns: 1fr; }
+  .flow-arrow { transform: rotate(90deg); justify-self: center; line-height: 1; }
+  td:first-child { width: auto; }
+}
+.wrap[hidden] { display: none; }
+nav p { display: grid; gap: 2px; margin: 0 0 20px; }
+nav p a::before { content: none; }
+@media print { nav { display: none; } .wrap { display: block; } section { break-inside: avoid-page; } h2 { break-after: avoid; } }
+</style>
+<body>
+<div class="wrap" id="pt-BR" lang="pt-BR">
+<nav aria-label="Seções">
+  <strong>Como configurar o Mora</strong>
+  <p><a href="setup-guide.html" lang="en" hreflang="en" translate="no">English</a><a href="setup-guide.es.html" lang="es" hreflang="es" translate="no">Español</a><a href="setup-guide.fr.html" lang="fr" hreflang="fr" translate="no">Français</a><a href="setup-guide.de.html" lang="de" hreflang="de" translate="no">Deutsch</a></p>
+  <ol>
+    <li><a href="#obs">Conectar o OBS</a></li>
+    <li><a href="#outputs">Adicionar onde você transmite</a></li>
+    <li><a href="#delay">Transmitir com atraso</a></li>
+    <li class="optional-start"><a href="#vertical">Vídeo vertical</a></li>
+    <li><a href="#tiktok">TikTok</a></li>
+    <li><a href="#chat">Chat</a></li>
+    <li><a href="#overlays">Sobreposições e painel de chat</a></li>
+    <li><a href="#settings">Atalhos e alertas</a></li>
+    <li><a href="#help">Integridade e ajuda</a></li>
+    <li><a href="#words">Termos deste guia</a></li>
+  </ol>
+</nav>
+<main>
+<h1>Como configurar o Mora</h1>
+<p class="lead">As seções 1 a 3 já deixam você transmitir com atraso. Você só precisa fazê-las uma vez. O resto é opcional. Se não conhecer alguma palavra, veja <a href="#words">Termos deste guia</a>.</p>
+
+<div class="flow" aria-label="Onde o Mora entra">
+  <div class="flow-step"><b>OBS</b><span>Envia uma única transmissão ao Mora no seu PC</span></div>
+  <div class="flow-arrow" aria-hidden="true">→</div>
+  <div class="flow-step mora"><b>Mora</b><span>Segura a transmissão pelo atraso que você escolher</span></div>
+  <div class="flow-arrow" aria-hidden="true">→</div>
+  <div class="flow-step"><b>Suas plataformas</b><span>Twitch, YouTube, TikTok, Kick ou qualquer servidor RTMP</span></div>
+</div>
+
+<div class="card">
+  <h3>Antes de começar</h3>
+  <ul>
+    <li>Windows 10 ou 11, 64 bits.</li>
+    <li><b>OBS Studio</b> ou <b>Streamlabs Desktop</b>. O vídeo vertical precisa do OBS 31.1 ou mais recente.</li>
+    <li>Uma chave de transmissão para cada plataforma, ou acesso ao TikTok LIVE pelo Streamlabs.</li>
+    <li>Velocidade de upload suficiente. O Mora envia uma cópia completa da sua transmissão para cada plataforma, então duas plataformas a 8.000 kbps precisam de cerca de 17 Mbps de upload estável, com uma folga.</li>
+  </ul>
+</div>
+
+<div class="callout"><p>As chaves das suas plataformas ficam no Mora, salvas no Gerenciador de Credenciais do Windows. O OBS só recebe a chave local do Mora.</p></div>
+
+<section>
+<h2 id="obs"><span class="num">1</span>Conectar o OBS ao Mora</h2>
+<p class="intro">O OBS envia sua transmissão ao Mora em vez de enviá-la direto para a Twitch ou o YouTube. A aba <b>Configuração inicial</b> do Mora mostra os mesmos passos, com botões <b>Copiar</b>.</p>
+<ol class="steps">
+  <li><span class="step-title">Abra a Configuração inicial no Mora</span>
+    <p>Escolha <b>Configuração inicial</b> na barra superior. Em <b>Envie o OBS ao Mora</b>, escolha <b>OBS</b> ou <b>Streamlabs</b>. Na primeira vez que você abre o Mora, <b>Ao vivo</b> também mostra esses passos.</p>
+  </li>
+  <li><span class="step-title">Cole o servidor e a chave do Mora no OBS</span>
+    <p><b>No OBS Studio:</b></p>
+    <ol>
+      <li>Abra <b>Configurações → Transmissão</b> e defina <b>Serviço</b> como <b>Personalizado…</b></li>
+      <li>No Mora, clique em <b>Copiar</b> ao lado de <b>Servidor</b>. Cole no campo <b>Servidor</b> do OBS.</li>
+      <li>No Mora, clique em <b>Copiar</b> ao lado de <b>Chave de transmissão</b>. Cole no campo <b>Chave de transmissão</b> do OBS.</li>
+    </ol>
+    <p><b>No Streamlabs Desktop:</b> abra <b>Settings → Stream</b> e escolha <b>Stream to custom ingest</b>. Cole o servidor do Mora em <b>URL</b> e a chave do Mora em <b>Stream Key</b>.</p>
+  </li>
+  <li><span class="step-title">Confira as configurações de saída do OBS</span>
+    <p>No OBS, abra <b>Configurações → Saída</b>, defina o <b>Modo de saída</b> como <b>Avançado</b> e abra a aba <b>Transmissão</b>. No Streamlabs Desktop, abra <b>Settings → Output</b> e escolha <b>Advanced</b>.</p>
+    <ul>
+      <li><b>Codificador:</b> H.264, por exemplo x264 ou NVENC H.264.</li>
+      <li><b>Controle de taxa:</b> CBR, com <b>taxa de bits</b> de até 8.000 kbps.</li>
+      <li><b>Intervalo de quadros-chave:</b> 2 s. O Mora muda o atraso nos quadros-chave, então 2 s deixa as mudanças rápidas e limpas.</li>
+      <li><b>Áudio:</b> AAC. Em <b>Configurações → Áudio</b>, defina a <b>Taxa de amostragem</b> como <b>48 kHz</b> e os <b>Canais</b> como <b>Estéreo</b>.</li>
+      <li><b>Enhanced Broadcasting</b> e qualquer opção de múltiplas faixas: desativados.</li>
+    </ul>
+  </li>
+</ol>
+<div class="callout warn"><p>Cole no OBS a chave do Mora, nunca a sua chave da Twitch, do YouTube, do TikTok ou do Kick. Essas vão nas saídas do Mora, na seção 2.</p></div>
+
+<h3>Se não conectar</h3>
+<div class="table"><table>
+  <tr><th>O que aparece</th><th>O que fazer</th></tr>
+  <tr><td>O OBS diz que a chave está errada ou não consegue conectar</td><td>Confira se o Mora está aberto. Em <b>Configuração inicial</b>, clique em <b>Copiar</b> ao lado de <b>Chave de transmissão</b> e cole no OBS de novo.</td></tr>
+  <tr><td>O Mora pede para desativar o Enhanced Broadcasting ou as múltiplas faixas</td><td>Desative o Enhanced Broadcasting no OBS e inicie a transmissão de novo.</td></tr>
+  <tr><td>A Configuração inicial mostra quadros-chave a cada 4 s ou mais</td><td>Defina o <b>Intervalo de quadros-chave</b> como 2 s. Intervalos maiores deixam as mudanças de atraso aos saltos, e acima de 10 s a Twitch desativa a qualidade Source.</td></tr>
+  <tr><td>O Mora avisa que sua transmissão passa de 8,5 Mbps</td><td>Reduza a taxa de bits do OBS para até 8.000 kbps. A Twitch não aceita mais que isso.</td></tr>
+  <tr><td>O Mora recusa o áudio</td><td>No OBS, abra <b>Configurações → Áudio</b>. Defina a <b>Taxa de amostragem</b> como 48 kHz e os <b>Canais</b> como Estéreo, e inicie a transmissão de novo. O Mora não aceita áudio a 44,1 kHz, mono ou surround.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="outputs"><span class="num">2</span>Adicionar onde você transmite</h2>
+<p class="intro">Cada lugar para onde você transmite é uma saída. Você pode adicionar até oito, e cada uma recebe sua própria cópia da transmissão.</p>
+<ol class="steps">
+  <li><span class="step-title">Adicione uma saída</span>
+    <p>Abra <b>Saídas</b>, clique em <b>+ Adicionar saída</b> e escolha a plataforma. O Mora mostra onde essa plataforma guarda sua chave:</p>
+    <ul>
+      <li><b>Twitch:</b> Painel do criador → Configurações → Transmissão → Chave de transmissão principal. Deixe o <b>Servidor</b> no mais próximo.</li>
+      <li><b>YouTube:</b> YouTube Studio → Criar → Transmitir ao vivo, e copie a chave de transmissão.</li>
+      <li><b>Kick:</b> Creator Dashboard → Channel → Stream URL and Key. Copie os dois.</li>
+      <li><b>TikTok:</b> veja a <a href="#tiktok">seção 5</a>.</li>
+      <li><b>Personalizada:</b> qualquer servidor RTMP ou RTMPS. Cole o endereço completo que o seu provedor informar, por exemplo <code>rtmp://example.com/live</code>. Escolha <code>rtmps://</code> quando houver, porque é criptografado.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Cole a chave e escolha o vídeo</span>
+    <p>Cole a chave de transmissão e, se quiser, dê um nome à saída. Defina <b>Vídeo</b> como <b>Horizontal</b> (16:9 normal) ou <b>Vertical</b> (9:16 para celular, veja a <a href="#vertical">seção 4</a>).</p>
+  </li>
+  <li><span class="step-title">Salve</span>
+    <p>O Mora salva a chave no Gerenciador de Credenciais do Windows e nunca mais a mostra. Para trocá-la, clique em <b>Editar</b> e cole a nova.</p>
+  </li>
+</ol>
+<p>Cada saída tem um interruptor. Ligar uma saída inicia o Mora se ele estiver parado. Você pode ligar, desligar, editar ou remover saídas ao vivo sem interromper as outras.</p>
+</section>
+
+<section>
+<h2 id="delay"><span class="num">3</span>Transmitir com atraso</h2>
+<p class="intro">O atraso fica no Mora, então você pode mudá-lo quando quiser sem reiniciar a transmissão.</p>
+<div class="card">
+  <h3>Confira antes da primeira transmissão</h3>
+  <ul class="checklist">
+    <li>O OBS usa o servidor e a chave do Mora, não a chave de uma plataforma.</li>
+    <li>O OBS usa H.264, CBR com até 8.000 kbps, quadros-chave a cada 2 s, áudio AAC a 48 kHz estéreo, e o Enhanced Broadcasting está desativado.</li>
+    <li>Cada saída tem sua própria chave de plataforma e a configuração de <b>Vídeo</b> certa.</li>
+  </ul>
+</div>
+<ol class="steps">
+  <li><span class="step-title">Escolha um atraso</span>
+    <p>Em <b>Ao vivo</b>, escolha <b>Ao vivo</b> (sem atraso), <b>10 s</b>, <b>30 s</b>, <b>60 s</b> ou <b>2 min</b>. <b>−</b> e <b>+</b> mudam o atraso de 2 em 2 segundos.</p>
+  </li>
+  <li><span class="step-title">Comece a transmitir no OBS</span>
+    <p>Com atraso, os espectadores não veem nada até o Mora gravar esse tempo. A barra superior faz uma contagem regressiva, por exemplo <b>Início em 22 s</b>. Quando o OBS começa a enviar, a <b>Configuração inicial</b> mostra se os quadros-chave chegam a cada 2 s.</p>
+  </li>
+  <li><span class="step-title">Mude o atraso ao vivo</span>
+    <ul>
+      <li><b>Aumentar o atraso</b> repete os últimos segundos. Os espectadores veem esses segundos de novo.</li>
+      <li><b>Diminuir o atraso</b> pula para a frente. Os espectadores perdem esses segundos.</li>
+      <li><b>Desfazer</b> volta ao atraso anterior.</li>
+      <li>Enquanto houver atraso, o seu chat fica à frente do que os espectadores veem.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Pare de transmitir</span>
+    <p>Quando você para o OBS, o Mora continua enviando os segundos que os espectadores ainda não viram (<b>Término em 28 s</b>) e depois encerra. <b>Encerrar agora</b> pula esses segundos. Se você iniciar o OBS de novo antes disso, a transmissão continua.</p>
+    <p><b>Parar</b>, na barra superior do Mora, pede confirmação e faz o mesmo: os espectadores ainda veem os últimos segundos. Depois o Mora fica desligado até você clicar em <b>Iniciar o Mora</b> ou ligar uma saída, então pare a transmissão no OBS também.</p>
+  </li>
+</ol>
+<p>O <b>atraso máximo</b> é de 2 minutos. Para escolher 1 ou 3 minutos, abra <b>Configurações → Geral</b> quando não estiver transmitindo.</p>
+</section>
+
+<section>
+<h2 id="vertical"><span class="num">4</span>Vídeo vertical <span class="optional">Opcional</span></h2>
+<p class="intro">Para TikTok, Shorts e Reels. O OBS cria o vídeo vertical com o plugin gratuito <b>Aitum Vertical</b>, e o Mora o repassa. O mesmo controle de atraso comanda os dois vídeos. <b>Configuração inicial → Vídeo vertical</b> confere cada passo para você.</p>
+<ol class="steps">
+  <li><span class="step-title">Adicione uma saída vertical</span>
+    <p>Em <b>Saídas</b>, adicione ou edite uma saída e defina o <b>Vídeo</b> dela como <b>Vertical</b>. Novas saídas do TikTok começam como Vertical quando o Mora já encontrou o Aitum Vertical. Até lá, começam como Horizontal, para poderem transmitir na hora.</p>
+  </li>
+  <li><span class="step-title">Instale o Aitum Vertical</span>
+    <p>Clique em <b>Baixar o Aitum Vertical</b> para abrir a página de download oficial do Aitum. Feche o OBS, execute o instalador e abra o OBS de novo. O Mora não instala nada sozinho.</p>
+  </li>
+  <li><span class="step-title">Conecte o Mora ao OBS</span>
+    <p>O servidor WebSocket do OBS permite que o Mora converse com o OBS no seu PC.</p>
+    <ol>
+      <li>No OBS, abra <b>Ferramentas → Configurações do servidor WebSocket</b>. Marque <b>Ativar servidor WebSocket</b> e anote a porta (geralmente 4455) e a senha.</li>
+      <li>No Mora, abra <b>Configuração inicial → Vídeo vertical</b>. Na linha <b>Conexão com o OBS</b>, clique em <b>Conectar</b> e informe a porta e a senha.</li>
+    </ol>
+  </li>
+  <li><span class="step-title">Monte a imagem vertical</span>
+    <p>Adicione fontes à tela vertical do Aitum. Para mostrar a cena horizontal inteira, adicione-a como fonte de cena e ajuste-a à tela. Vai sobrar espaço em cima e embaixo.</p>
+  </li>
+  <li><span class="step-title">Adicione uma transmissão no Aitum Vertical</span>
+    <p>Abra <b>Vertical Settings → Streaming</b>. Adicione uma saída, ative-a e faça com que ela comece e pare junto com a transmissão principal do OBS. Defina a taxa de bits dela em até <b>8.000 kbps</b>: o Aitum mantém a própria taxa de bits mesmo quando usa as configurações de codificador do OBS.</p>
+  </li>
+  <li><span class="step-title">Cole o servidor e a chave vertical do Mora nessa saída</span>
+    <p>No Mora, na linha <b>Sinal vertical chega ao Mora</b>, clique em <b>Copiar servidor</b> e <b>Copiar chave</b>. Cole os dois na saída do Aitum e salve. A transmissão vertical usa o mesmo servidor da horizontal, com outra chave.</p>
+  </li>
+  <li><span class="step-title">Verifique e inicie o OBS quando quiser</span>
+    <p>Clique em <b>Verificar</b> ao lado de <b>Vídeo vertical</b> para confirmar a saída do Aitum. O Aitum inicia junto com o OBS. Então <b>Sinal vertical chega ao Mora</b> mostra <b>Recebendo</b>, e a Integridade mostra as duas entradas conectadas.</p>
+  </li>
+</ol>
+<div class="callout"><ul>
+  <li>Cada vídeo muda o atraso nos próprios quadros-chave, então logo depois de uma mudança os dois podem ficar até uns 2 segundos fora de sincronia.</li>
+  <li>Se um vídeo parar, só as saídas que usam esse vídeo esperam por ele.</li>
+  <li>Se nenhuma saída for Vertical, o Mora deixa o vertical fora de Ao vivo, e a Integridade o mostra como <b>Sem uso</b>.</li>
+</ul></div>
+
+<h3>Se não funcionar</h3>
+<div class="table"><table>
+  <tr><th>O que aparece</th><th>O que fazer</th></tr>
+  <tr><td>O Mora pede para instalar o Aitum Vertical com o OBS fechado</td><td>O OBS não carregou o plugin. Instale com o OBS fechado, abra o OBS de novo e tente outra vez.</td></tr>
+  <tr><td>O Mora diz que o Aitum Vertical precisa do OBS 31.1 ou mais recente</td><td>Atualize o OBS e reinstale o Aitum Vertical com o OBS fechado.</td></tr>
+  <tr><td>O OBS aparece como não conectado</td><td>Faça o passo 3. Confira se o OBS está aberto e se o servidor WebSocket dele está ativado.</td></tr>
+  <tr><td>O OBS recusou a senha</td><td>Copie a senha de novo em <b>Configurações do servidor WebSocket</b> no OBS e clique em <b>Conectar</b> na Configuração inicial.</td></tr>
+  <tr><td>O Mora pede para adicionar uma transmissão no Aitum Vertical</td><td>Adicione e ative uma saída em <b>Vertical Settings → Streaming</b> e confira o servidor e a chave dela.</td></tr>
+  <tr><td>Fica em <b>Aguardando transmissão vertical</b></td><td>Confira se a saída do Aitum está ativada e inicia com o OBS. Compare o servidor e a chave com os do Mora e inicie o OBS.</td></tr>
+  <tr><td>A imagem vertical fica preta ou vazia</td><td>Adicione sua cena ou suas fontes à tela vertical. Instalar o Aitum não copia a sua cena horizontal.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="tiktok"><span class="num">5</span>TikTok <span class="optional">Opcional</span></h2>
+<p class="intro">O TikTok decide quais contas podem transmitir de um PC. Use o caminho que a sua conta tiver. Nos dois tipos de saída do TikTok, <b>LIVE Center</b> abre o TikTok LIVE Center no seu navegador.</p>
+
+<h3>Pelo Streamlabs (sem chave para copiar)</h3>
+<p>O Mora inicia o seu TikTok LIVE quando a transmissão com atraso começa, e o encerra depois que os espectadores veem os últimos segundos atrasados.</p>
+<ol class="steps">
+  <li><span class="step-title">Confira a sua conta</span>
+    <p>Entre no Streamlabs Desktop e conecte o TikTok. Se aparecer <b>Apply for TikTok Live Permission</b>, faça o pedido e espere o TikTok aprovar. Só entrar na conta não dá acesso ao LIVE.</p>
+  </li>
+  <li><span class="step-title">Conecte no Mora</span>
+    <p>Vá em <b>Saídas → + Adicionar saída → TikTok → Streamlabs → Conectar</b>. Entre no Streamlabs pelo navegador e volte ao Mora. Se não puder usar o navegador, <b>Usar um token do Streamlabs</b> aceita um token no lugar.</p>
+  </li>
+  <li><span class="step-title">Preencha os dados da transmissão</span>
+    <p>Informe <b>Título</b>, <b>Jogo</b> e <b>Público</b>. Para o jogo, digite o nome, clique em <b>Buscar</b> e escolha na lista. Deixe <b>Outro</b> para uma transmissão sem jogo. Deixe o <b>Vídeo</b> em <b>Vertical</b> (veja a <a href="#vertical">seção 4</a>) ou escolha Horizontal, e clique em <b>Salvar</b>.</p>
+  </li>
+  <li><span class="step-title">Entre ao vivo no OBS como sempre</span>
+    <p>Mudanças de atraso e reconexões mantêm o mesmo TikTok LIVE. Não dá para mudar essas configurações do TikTok durante a transmissão nem enquanto os últimos segundos atrasados estão no ar.</p>
+  </li>
+</ol>
+<div class="callout warn"><p>O Streamlabs não aprovou o uso do login dele pelo Mora, então isso pode parar de funcionar sem aviso. Iniciar o OBS transmite para todas as saídas que você ligou no Mora.</p></div>
+
+<h3>Se não funcionar</h3>
+<div class="table"><table>
+  <tr><th>O que aparece</th><th>O que fazer</th></tr>
+  <tr><td>O Mora pede para reconectar o Streamlabs</td><td>Clique em <b>Reconectar</b> na saída do TikTok.</td></tr>
+  <tr><td>O Mora diz que esta conta não tem acesso ao TikTok LIVE</td><td>Clique em <b>Solicitar acesso</b> ao lado do aviso. Quando o TikTok aprovar, clique em <b>Verificar novamente</b>. Verificar nunca inicia uma transmissão.</td></tr>
+  <tr><td>O Mora pede para conferir o TikTok LIVE Monitor</td><td>Pare de transmitir e deixe o atraso terminar. Encerre qualquer LIVE aberto no TikTok LIVE Monitor e clique em <b>Encerrei a transmissão no LIVE Monitor</b>.</td></tr>
+  <tr><td>O TikTok recusou a transmissão</td><td>Pare de transmitir, deixe o atraso terminar e comece de novo. O TikTok recebe um LIVE novo.</td></tr>
+</table></div>
+
+<h3>Com uma chave de transmissão</h3>
+<p>Só se o TikTok der à sua conta uma URL de servidor e uma chave de transmissão.</p>
+<ol class="steps">
+  <li><span class="step-title">Pegue a chave</span>
+    <p>Abra o TikTok LIVE Producer no site do TikTok e prepare um LIVE. Copie a <b>URL do servidor</b> e a <b>chave de transmissão</b>.</p>
+  </li>
+  <li><span class="step-title">Adicione ao Mora</span>
+    <p>Vá em <b>Saídas → + Adicionar saída → TikTok → Chave de transmissão</b>. Cole as duas, escolha o <b>Vídeo</b> (Vertical precisa do Aitum Vertical, veja a <a href="#vertical">seção 4</a>) e clique em <b>Salvar</b>.</p>
+  </li>
+  <li><span class="step-title">Troque quando o TikTok mudar</span>
+    <p>O TikTok cria uma URL de servidor e uma chave novas para cada LIVE. Antes de entrar ao vivo, clique em <b>Editar</b> na saída do TikTok e cole as duas. Se o TikTok recusar uma chave antiga, a saída mostra <b>Corrigir chave</b>. As outras saídas continuam funcionando.</p>
+  </li>
+</ol>
+</section>
+
+<section>
+<h2 id="chat"><span class="num">6</span>Chat <span class="optional">Opcional</span></h2>
+<p class="intro">Leia juntos os chats da Twitch, do YouTube, do TikTok e do Kick: no Mora, num painel privado do OBS ou na sua transmissão.</p>
+<ol class="steps">
+  <li><span class="step-title">Adicione um chat</span>
+    <p>Abra <b>Chat</b>, clique em <b>+ Adicionar chat</b> e escolha a plataforma. Cole o nome ou o link do canal.</p>
+    <ul>
+      <li><b>YouTube:</b> escolha <b>Chave de API</b> (mais confiável; precisa de uma chave da YouTube Data API v3) ou <b>Chat público (experimental)</b> (sem chave, mas pode parar de funcionar quando o YouTube muda a página).</li>
+      <li><b>TikTok:</b> a sua conta do Streamlabs conectada preenche o nome de usuário. O chat do TikTok chega pelo Euler Stream, um serviço à parte. Clique em <b>Obter chave do Euler Stream</b> (ou abra <a href="https://www.eulerstream.com/dashboard">o painel do Euler Stream</a>) e cole a chave de API uma única vez.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Clique em Adicionar chat</span>
+    <p>O Mora lembra os seus canais e salva as chaves de API do YouTube e do TikTok no Gerenciador de Credenciais do Windows. Os chats ativados se reconectam quando o Mora reinicia.</p>
+  </li>
+  <li><span class="step-title">Gerencie os seus chats</span>
+    <p>Cada chat tem um interruptor e um botão <b>Editar</b>. Desligar um chat mantém o canal e a chave. <b>Remover</b>, dentro de <b>Editar</b>, apaga os dois. <b>Filtros</b> permite ocultar pessoas e destacar palavras. <b>Na transmissão</b> permite escolher o que os espectadores veem.</p>
+  </li>
+</ol>
+<p>O chat do TikTok se reconecta sozinho. Enquanto o seu TikTok está offline, o Mora só verifica durante uma transmissão pelo Mora. Para verificar antes, clique em <b>Editar</b> no chat do TikTok e depois em <b>Salvar</b>.</p>
+<p>Entrar na Twitch é opcional. Serve só para mostrar as imagens dos emblemas do seu canal. <b>Sair</b> remove essas imagens.</p>
+</section>
+
+<section>
+<h2 id="overlays"><span class="num">7</span>Sobreposições e painel de chat do OBS <span class="optional">Opcional</span></h2>
+
+<h3>Painel de chat privado no OBS</h3>
+<p>Só você vê o painel. Ele mostra o chat em tempo real, à frente da sua transmissão com atraso.</p>
+<ol class="steps">
+  <li><span class="step-title">Feche o OBS</span></li>
+  <li><span class="step-title">No Mora, abra Chat → Painel e clique em Adicionar ao OBS</span></li>
+  <li><span class="step-title">Abra o OBS de novo</span>
+    <p>Mora chat abre na borda direita do OBS. Se não aparecer, marque Mora chat no menu <b>Docks</b> do OBS. Arraste o painel para onde quiser e feche o OBS uma vez para ele lembrar a posição.</p>
+  </li>
+</ol>
+<p>Usa o Streamlabs Desktop? Clique em <b>Copiar link do painel</b> e abra o link numa janela do navegador. Não compartilhe o link.</p>
+
+<h3>Indicador de atraso e chat na transmissão</h3>
+<p>Eles aparecem na sua transmissão, então os espectadores veem.</p>
+<ol class="steps">
+  <li><span class="step-title">Ative</span>
+    <p>Em <b>Chat → Na transmissão</b>, ative <b>Indicador de atraso</b> ou <b>Chat na transmissão</b> e clique em <b>Copiar link</b>.</p>
+  </li>
+  <li><span class="step-title">Adicione ao OBS</span>
+    <p>No OBS, vá em <b>Fontes → + → Navegador</b> e cole o link. Um tamanho de cerca de 260 × 44 fica bom para o indicador de atraso.</p>
+  </li>
+</ol>
+<p>O indicador mostra <b>AO VIVO</b> ou o atraso que os espectadores realmente têm.</p>
+</section>
+
+<section>
+<h2 id="settings"><span class="num">8</span>Atalhos, alertas e aparência <span class="optional">Opcional</span></h2>
+<div class="table terms"><table>
+  <tr><th>Em Configurações</th><th>Para que serve</th></tr>
+  <tr><td><b>Atalhos</b></td><td>Atalhos de teclado para aplicar um atraso de 30 s, 60 s ou 2 min, <b>Voltar ao vivo</b> ou pular 10 s ou 30 s para deixar os espectadores mais perto do ao vivo, por exemplo <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd>. <b>Stream Deck → Como configurar</b> explica como usá-los num Stream Deck. Alguns jogos com anti-cheat bloqueiam atalhos.</td></tr>
+  <tr><td><b>Alertas</b></td><td>Sons e notificações do Windows quando uma saída cai ou continua tentando, quando o OBS para de enviar ou quando uma saída volta. <b>Testar</b> toca um. Os espectadores podem ouvir os sons de alerta se o OBS capturar o áudio da sua área de trabalho.</td></tr>
+  <tr><td><b>Geral → Idioma</b></td><td>Escolha English, Español, Français, Deutsch ou Português (Brasil). Clique em <b>Reiniciar o Mora</b> quando a transmissão terminar para aplicar o idioma à janela, aos alertas do Windows, ao painel de chat, ao indicador de atraso e ao chat na transmissão. As mensagens dos espectadores mantêm o texto original.</td></tr>
+  <tr><td><b>Aparência</b></td><td>Tema e cor de destaque da janela do Mora.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="help"><span class="num">9</span>Integridade e ajuda</h2>
+<ul>
+  <li><b>Integridade → Agora</b> mostra se cada saída, entrada e chat está funcionando, e o que fazer quando algum não está.</li>
+  <li><b>Integridade → Última transmissão</b> e <b>Histórico</b> mostram o que aconteceu nas transmissões anteriores.</li>
+  <li>Se o Mora não abrir depois de uma atualização interrompida, baixe o <a href="https://github.com/ahizechi/Mora/releases/latest">instalador mais recente do Mora</a> e execute-o de novo com a mesma conta do Windows. Isso repara o Mora e mantém suas configurações, saídas e chaves.</li>
+  <li>Para relatar um problema, abra <a href="https://github.com/ahizechi/Mora/issues">as issues do Mora no GitHub</a>. Informe a versão que aparece em <b>Configurações → Geral</b>, o que você fez, o que esperava e o que aconteceu.</li>
+  <li><b>Configurações → Geral → Copiar relatório de suporte</b> copia um relatório sem as chaves e senhas conhecidas. As issues do GitHub são públicas, então leia o relatório antes de publicar. Não inclua chaves de transmissão, senhas, links de login nem chat privado.</li>
+  <li>Se alguém pedir um log, o Mora grava um em <code>%LOCALAPPDATA%\Mora\logs\mora.log</code>. Compartilhe só as linhas que importam, depois de lê-las.</li>
+</ul>
+</section>
+
+<section>
+<h2 id="words"><span class="num">10</span>Termos deste guia</h2>
+<div class="table terms"><table>
+  <tr><th>Termo</th><th>O que significa</th></tr>
+  <tr><td><b>Chave de transmissão</b></td><td>Um código privado que permite transmitir para uma conta. Quem tiver o código pode transmitir para essa conta, então nunca o compartilhe.</td></tr>
+  <tr><td><b>Servidor</b> (RTMP, RTMPS)</td><td>O endereço para onde uma transmissão é enviada. RTMPS é a versão criptografada.</td></tr>
+  <tr><td><b>Saída</b></td><td>Um lugar para onde o Mora envia sua transmissão, como o seu canal da Twitch.</td></tr>
+  <tr><td><b>Atraso</b></td><td>Quanto os seus espectadores estão atrás do tempo real.</td></tr>
+  <tr><td><b>Codificador</b></td><td>A parte do OBS que transforma o seu vídeo e o seu som numa transmissão. O Mora precisa de vídeo H.264 e áudio AAC.</td></tr>
+  <tr><td><b>Taxa de bits</b> (kbps)</td><td>Quantos dados a sua transmissão usa por segundo. Mais alta fica mais bonita, mas exige mais upload.</td></tr>
+  <tr><td><b>CBR</b></td><td>Taxa de bits constante: a transmissão usa a mesma quantidade de dados a cada segundo.</td></tr>
+  <tr><td><b>Quadro-chave</b></td><td>Uma imagem completa dentro da transmissão. Os quadros entre eles só registram mudanças. O Mora muda o atraso nos quadros-chave.</td></tr>
+  <tr><td><b>Enhanced Broadcasting</b></td><td>Um recurso do OBS que envia várias versões da sua transmissão ao mesmo tempo. O Mora precisa dele desativado.</td></tr>
+  <tr><td><b>Servidor WebSocket</b></td><td>Uma configuração do OBS que permite que apps do seu PC, como o Mora, conversem com o OBS.</td></tr>
+  <tr><td><b>Fonte de navegador</b></td><td>Uma fonte do OBS que mostra uma página da web na sua cena. O indicador de atraso e o chat na transmissão do Mora usam uma.</td></tr>
+  <tr><td><b>Dock</b> (painel)</td><td>Um painel pequeno dentro da janela do OBS.</td></tr>
+  <tr><td><b>Gerenciador de Credenciais</b></td><td>A parte do Windows que guarda senhas e chaves com segurança.</td></tr>
+</table></div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

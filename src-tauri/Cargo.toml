@@ -82,7 +82,7 @@ futures-util = { version = "0.3", default-features = false, features = [
   "alloc",
 ] }
 tauri-plugin-notification = "=2.4.0"
-# QR code for the Donate row (Settings → General). Encoder only: no image or SVG renderer;
+# QR code for the Donate row (Settings → About). Encoder only: no image or SVG renderer;
 # the panel draws the modules itself.
 qrcode = { version = "0.15", default-features = false }
 

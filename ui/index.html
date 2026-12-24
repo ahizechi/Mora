@@ -51,622 +51,702 @@
         </button>
       </div>
       <div class="window-controls">
-        <button type="button" id="windowMin" aria-label="Minimize Mora"></button
-        ><button type="button" id="windowClose" aria-label="Close Mora"></button>
+        <button type="button" id="windowMin" aria-label="Minimize Mora">
+          &minus;</button
+        ><button type="button" id="windowClose" aria-label="Close Mora">
+          &times;
+        </button>
       </div>
     </header>
     <main id="main">
-<section class="view live-page" id="view-live" aria-labelledby="liveTitle">
-<header><h1 class="sr" id="liveTitle">Live</h1></header>
-<div class="page setup" id="setupPanel" hidden>
-<header class="page-head"><h1 id="setupTitle">Setup</h1></header>
-<div class="path" id="setupPath" aria-hidden="true">
-<div class="path-node"><span class="path-box" id="pathObsBox"></span></div><i class="wire"></i>
-<div class="path-node"><span class="mora-tile"><img src="app-icon.png" alt="" /></span></div><i class="wire"></i>
-<div class="path-node"><span class="path-outputs" id="pathTiles"></span></div>
-</div>
-<div class="setup-steps">
-<button type="button" class="step" id="openSend" aria-haspopup="dialog"><span class="step-title" id="setupPointTitle">Send OBS to Mora</span><span class="sub" id="setupSendSub"></span><span class="go" id="openSendGo"></span></button>
-<button type="button" class="step" id="setupOutputs"><span class="step-title">Choose where to stream</span><span class="sub" id="setupOutputNames" translate="no"></span><span class="go" id="setupOutputsGo"></span></button>
-</div>
-<p class="setup-say" id="setupStatus" role="status" hidden></p>
-<div class="foot-strip">
-<button type="button" class="foot-item" id="openObsSettings" aria-haspopup="dialog"><b>OBS settings</b><span id="setupCheckState"></span></button>
-<button type="button" class="foot-item" id="openVertical" aria-haspopup="dialog"><b>Vertical video</b><span id="verticalSummary"></span></button>
-<button type="button" class="foot-item" id="setupChat"><b>Chats</b><span id="setupChatNames"></span></button>
-<button type="button" class="foot-item external-link" id="openGuide">Full setup guide</button>
-</div>
-</div>
-<div class="live-control" id="delayPanel">
-<div class="dial">
-<button type="button" class="nudge" id="decreaseDelay" aria-label="Decrease delay by 2 seconds"></button>
-<div class="value num"><span class="value-digits"><span id="delayValue">0</span><small>s</small></span></div>
-<button type="button" class="nudge" id="increaseDelay" aria-label="Increase delay by 2 seconds"></button>
-</div>
-<div class="live-below">
-<div class="presets" id="delayPresets" aria-label="Delay presets"><button type="button" data-delay="0">Live</button><button type="button" data-delay="10">10 s</button><button type="button" data-delay="30">30 s</button><button type="button" data-delay="60">60 s</button><button type="button" data-delay="120">2 min</button></div>
-<div class="said"><p id="delaySentence" role="status">Viewers will be 0 seconds behind</p><button type="button" class="link" id="undoDelay" hidden>Undo</button><p class="small muted" id="delayLimit"></p></div>
-<p class="small warn" id="liveProblem" role="alert" hidden></p>
-<button type="button" class="btn primary" id="goLive" hidden>Start Mora</button>
-<button type="button" class="btn primary" id="firstSetup" data-goto="setup" hidden>Set up Mora</button>
-<p class="small muted" id="liveHint" role="status"></p>
-<section class="last-stream" id="lastStreamLive" aria-label="Last stream" hidden></section>
-</div>
-</div>
-<div class="live-foot"><div class="input-states" id="liveInputStates" aria-label="Inputs"></div><div class="foot" id="liveSummary"><span id="summaryOutputs"></span><button type="button" data-goto="chat" id="summaryChats">0 chats</button><button type="button" data-goto="settings" id="summaryUpdate" hidden>Update after you stop</button></div></div>
-</section>
+      <section
+        class="view live-page"
+        id="view-live"
+        aria-labelledby="liveTitle"
+      >
+        <header class="page-head live-heading"><h1 class="sr" id="liveTitle">Live</h1></header>
+        <div class="page setup" id="setupPanel" hidden>
+          <div class="setup-head">
+            <h1 class="grow" id="setupTitle">Setup</h1>
+          </div>
+          <div class="list steps">
+            <section class="step">
+              <span class="step-number" aria-hidden="true">1</span>
+              <div class="step-body">
+                <div class="step-head">
+                  <h3 class="grow" id="setupPointTitle">Send OBS to Mora</h3>
+                  <div
+                    class="choice"
+                    id="encoderChoice"
+                    aria-label="Streaming application"
+                  >
+                    <button type="button" data-encoder="obs" aria-pressed="true">OBS</button
+                    ><button type="button" data-encoder="slobs" aria-pressed="false">Streamlabs</button>
+                  </div>
+                </div>
+                <p class="sub" id="encoderPath"></p>
+                <div class="copylines">
+                  <div class="copyline">
+                    <span class="copy-key">Server</span>
+                    <span class="mono" id="ingestUrl">Loading server&hellip;</span>
+                    <span class="copy-actions"><button type="button" class="link" id="copyServer" aria-label="Copy server">Copy</button></span>
+                  </div>
+                  <div class="copyline">
+                    <span class="copy-key">Stream key</span>
+                    <span class="mono" id="publishToken">Loading key&hellip;</span>
+                    <span class="copy-actions"><button type="button" class="link" id="showPublish" aria-pressed="false" aria-label="Show Mora key">Show</button
+                    ><button type="button" class="link" id="copyPublish" aria-label="Copy Mora key">Copy</button></span>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="step step-row">
+              <span class="step-number" aria-hidden="true">2</span>
+              <div class="grow"><h3>Choose where to stream</h3><p class="sub" id="setupOutputNames" translate="no" hidden></p></div>
+              <button type="button" class="link primary-link" data-goto="outputs" id="setupOutputs">Add an output</button>
+            </section>
+            <section class="step step-row">
+              <span class="step-number" aria-hidden="true">3</span>
+              <div class="grow">
+                <h3 id="setupStartTitle">Check OBS settings</h3>
+                <p class="sub" id="encoderOutput"></p>
+                <p class="sub warn" id="setupStatus" role="status" hidden></p>
+              </div>
+              <ul class="checks" id="setupChecks" aria-labelledby="setupStartTitle"></ul>
+            </section>
+          </div>
+          <section class="vertical-setup" id="verticalSetup" aria-labelledby="verticalSetupTitle">
+            <div class="vertical-head">
+              <h2 class="grow"><span id="verticalSetupTitle">Vertical video</span> <span class="optional">Optional</span></h2>
+              <button type="button" class="link" id="aitumSetup" aria-label="Check vertical stream again">Check again</button>
+            </div>
+            <div class="list checklist" id="aitumSteps">
+              <div class="item xs" id="obsRow">
+                <span class="check-number" aria-hidden="true">1</span>
+                <h3 class="grow">OBS connection</h3>
+                <span class="check-state" id="obsSceneState" role="status">Not connected</span>
+                <button type="button" class="link" id="obsSceneEdit" aria-expanded="false" aria-controls="obsSceneEditor">Connect</button>
+              </div>
+              <form id="obsSceneEditor" class="obs-editor" hidden autocomplete="off" aria-label="OBS connection">
+                <div class="obs-fields">
+                  <span class="check-number" aria-hidden="true">1</span>
+                  <label class="obs-label">Port<input id="obsScenePort" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" value="4455"></label>
+                  <label class="obs-label grow">Password<input id="obsScenePassword" type="password" autocomplete="off" maxlength="256"></label>
+                  <button type="button" class="link" id="obsSceneCancel">Cancel</button>
+                  <button type="submit" class="btn primary" id="obsSceneSubmit">Connect</button>
+                </div>
+                <div class="obs-help">
+                  <p class="small faint grow" id="obsSceneHelp">OBS → Tools → WebSocket Server Settings.</p>
+                  <p class="small error grow" id="obsSceneError" role="alert"></p>
+                  <button type="button" class="link" id="obsSceneStop" hidden>Disconnect</button>
+                </div>
+              </form>
+              <p class="small error" id="obsSceneLoadError" role="alert"></p>
+              <div class="item xs" id="aitumRow">
+                <span class="check-number" aria-hidden="true">2</span>
+                <h3 class="grow">Aitum Vertical plugin</h3>
+                <span class="check-state" id="aitumState" role="status">Checking…</span>
+                <button type="button" class="external-link" id="getAitum">Get Aitum Vertical</button>
+              </div>
+              <div class="item xs" id="verticalStreamRow">
+                <span class="check-number" aria-hidden="true">3</span>
+                <h3 class="grow">Vertical stream sends to Mora</h3>
+                <span class="check-state" id="verticalStreamState">Not yet</span>
+                <button type="button" class="link" id="copyVerticalServer">Copy server</button>
+                <button type="button" class="link" id="copyVerticalKey" aria-label="Copy vertical key">Copy key</button>
+              </div>
+              <div class="item xs" id="verticalKeyframesRow">
+                <span class="check-number" aria-hidden="true">4</span>
+                <h3 class="grow">Vertical keyframes every 2 s</h3>
+                <span class="check-state" id="verticalKeyframesState">Not yet</span>
+              </div>
+              <div class="item xs" id="verticalOutputStep">
+                <span class="check-number" aria-hidden="true">5</span>
+                <h3 class="grow">An output uses Vertical video</h3>
+                <span class="check-state" id="verticalOutputState" translate="no">None</span>
+                <button type="button" class="link" data-goto="outputs" id="verticalOutputsLink">Open Outputs</button>
+              </div>
+            </div>
+            <p class="small error" role="alert" id="aitumError" hidden></p>
+          </section>
+          <button type="button" class="external-link setup-guide" id="openGuide">Full setup guide</button>
+        </div>
+        <div class="live-control" id="delayPanel">
+          <div class="dial">
+            <button
+              type="button"
+              class="nudge"
+              id="decreaseDelay"
+              aria-label="Decrease delay by 2 seconds"
+            >
+              &minus;
+            </button>
+            <div class="value num">
+              <span class="value-digits"><span id="delayValue">0</span><small>s</small></span>
+            </div>
+            <button
+              type="button"
+              class="nudge"
+              id="increaseDelay"
+              aria-label="Increase delay by 2 seconds"
+            >
+              +
+            </button>
+          </div>
+          <div class="live-below">
+          <div class="presets" id="delayPresets" aria-label="Delay presets">
+            <button type="button" data-delay="0">Live</button
+            ><button type="button" data-delay="10">10 s</button
+            ><button type="button" data-delay="30">30 s</button
+            ><button type="button" data-delay="60">60 s</button
+            ><button type="button" data-delay="120">2 min</button>
+          </div>
+          <div class="said">
+            <p id="delaySentence" role="status">
+              Viewers will be 0 seconds behind.
+            </p>
+            <button type="button" class="link" id="undoDelay" hidden>
+              Undo
+            </button>
+            <p class="small faint" id="delayLimit"></p>
+          </div>
+          <p class="small warn" id="liveProblem" role="alert" hidden></p>
+          <p class="small muted" id="liveHint" role="status"></p>
+          <button type="button" class="btn primary" id="goLive" hidden>Start Mora</button>
+          <section class="last-stream" id="lastStreamLive" aria-label="Last stream" hidden></section>
+          </div>
+        </div>
+        <div class="input-states" id="liveInputStates" aria-label="Inputs"></div><div class="foot" id="liveSummary">
+          <span id="summaryOutputs"></span
+          ><button type="button" data-goto="chat" id="summaryChats">
+            0 chats</button
+          ><button type="button" data-goto="settings" id="summaryUpdate" hidden>
+            Update after you stop
+          </button>
+        </div>
+      </section>
+      <section
+        class="view page outputs"
+        id="view-outputs"
+        aria-labelledby="outputsTitle"
+        hidden
+      >
+        <header class="page-head">
+          <h1 id="outputsTitle">Outputs</h1>
+        </header>
+        <div class="list" id="outputList"></div>
+        <div class="add-row" id="outputAddRow">
+          <button type="button" class="link primary-link" id="addOutput">
+            + Add output</button
+          ><span class="small faint" id="outputCap" hidden>8 is the limit</span>
+        </div>
+        <div id="outputEditorHome">
+          <form
+            class="editor"
+            id="outputEditor"
+            hidden
+            autocomplete="off"
+            aria-label="Output editor"
+          >
+            <h2 class="editor-title" id="outputEditorTitle" hidden>New output</h2>
+            <div class="choice" id="outputServices" aria-label="Output service">
+              <button type="button" data-service="twitch" aria-pressed="true">
+                Twitch</button
+              ><button type="button" data-service="youtube">YouTube</button
+              ><button type="button" data-service="tiktok">TikTok</button
+              ><button type="button" data-service="kick">Kick</button
+              ><button type="button" data-service="custom">Custom</button>
+            </div>
+            <div class="choice" id="tiktokMethod" aria-label="TikTok connection method" hidden><button type="button" id="tiktokAutomatic" aria-pressed="true">Streamlabs</button><button type="button" id="tiktokManual" aria-pressed="false">Stream key</button></div>
+            <p class="small muted" id="outputKeyWhere"></p>
+            <div id="tiktokManaged" hidden>
+              <div class="tiktok-account"><div class="grow"><h3 id="tiktokAccount">TikTok via Streamlabs</h3><p class="small muted" id="tiktokConnectionState" role="status"></p></div><button type="button" class="external-link" data-live-center>LIVE Center</button><button type="button" class="external-link" id="tiktokConnect">Connect</button><button type="button" class="link" id="tiktokCancelLogin" hidden>Cancel</button><button type="button" class="link" id="tiktokDisconnect" hidden>Disconnect</button></div>
+              <div class="editor-fields two" id="tiktokFields">
+                <label class="field-label wide">Title<input id="tiktokTitle" maxlength="140" aria-describedby="outputError" /></label>
+                <div class="field-label"><label for="tiktokGame">Game</label><div class="tiktok-game"><input id="tiktokGame" list="tiktokGames" maxlength="160" value="Other" placeholder="Choose a game or Other" autocomplete="off"/><button type="button" class="link" id="tiktokFindGame" aria-label="Find game">Find</button></div><datalist id="tiktokGames"><option value="Other" data-category=""></option></datalist></div>
+                <label class="field-label">Audience<select id="tiktokAudience"><option value="everyone">Everyone</option><option value="adults">18+</option></select></label>
+              </div>
+              <details id="tiktokTokenFallback"><summary>Use a Streamlabs token</summary><div class="tiktok-token"><label class="field-label grow">Streamlabs token<input type="password" id="tiktokToken" maxlength="1600" autocomplete="off" spellcheck="false" /></label><button type="button" class="btn" id="tiktokConnectToken">Connect with token</button></div></details>
+              <p class="error small" id="tiktokError" role="alert"></p>
+              <div class="tiktok-access-actions" id="tiktokAccessHelp" hidden><button type="button" class="external-link" id="tiktokApplyAccess">Apply for access</button><button type="button" class="external-link" id="tiktokAccessGuide">Setup guide</button><button type="button" class="link" id="tiktokCheckAccess">Check again</button></div>
+              <div id="tiktokRecovery" hidden><button type="button" class="btn small" id="tiktokConfirmEnded">I ended it in LIVE Monitor</button></div>
+              <p class="small muted" id="tiktokActivity" role="status" hidden>To edit TikTok, stop streaming and let the delay finish.</p>
+            </div>
+            <div class="editor-fields" id="outputManualFields">
+              <label class="field-label" id="regionField">Server<select id="outputRegion"></select></label>
+              <label class="field-label" id="serverField" hidden>Server URL<input id="outputServer" class="mono" placeholder="rtmp:// or rtmps://" maxlength="2048" /></label>
+              <button type="button" class="external-link" data-live-center id="tiktokKeyLiveCenter" hidden>LIVE Center</button>
+            </div>
+            <div class="output-line">
+              <label class="field-label grow" id="outputNameField">Name<input id="outputName" maxlength="80" placeholder="Output name" /></label>
+              <label class="field-label orientation-field">Video<select id="outputOrientation"><option value="landscape">Landscape</option><option value="vertical">Vertical</option></select></label>
+            </div>
+            <label class="field-label" id="outputKeyField"><span id="outputKeyLabel">Stream key</span><input type="password" class="mono" id="outputKey" maxlength="4096" placeholder="Paste key" autocomplete="off" /></label>
+            <p class="error small" id="outputError" role="alert"></p>
+            <p class="small warn" id="outputLiveWarn" role="status" hidden></p>
+            <p class="small muted" id="verticalHint" hidden>Vertical needs Aitum Vertical in OBS. <button type="button" class="link" id="verticalHintSetup">Set it up</button></p>
+            <div class="row-end" id="outputConfirm" hidden>
+              <span>Remove and forget its key?</span
+              ><button type="button" class="link danger-link" id="confirmOutputRemove">Remove</button
+              ><button type="button" class="btn" id="keepOutput">Keep</button>
+            </div>
+            <div class="row-end output-commit">
+              <button type="button" class="link danger-link left" id="removeOutput" hidden>Remove output</button>
+              <button type="button" class="link" id="cancelOutput">Cancel</button
+              ><button type="submit" class="btn primary" id="saveOutput">Save</button>
+            </div>
+          </form>
+        </div>
+      </section>
+      <section
+        class="view page fill chat"
+        id="view-chat"
+        aria-labelledby="chatTitle"
+        hidden
+      >
+        <header class="page-head">
+          <h1 id="chatTitle">Chat</h1>
+        </header>
+        <div class="tabs" role="tablist" aria-label="Chat sections" id="chatTabs">
+          <button type="button" role="tab" id="chatTabMessages" aria-controls="chatMessagesPanel" aria-selected="true" tabindex="0">Chats</button>
+          <button type="button" role="tab" id="chatTabDock" aria-controls="chatDockPanel" aria-selected="false" tabindex="-1">Dock</button>
+          <button type="button" role="tab" id="chatTabStream" aria-controls="chatStreamPanel" aria-selected="false" tabindex="-1">On stream</button>
+          <button type="button" role="tab" id="chatTabFilters" aria-controls="chatFiltersPanel" aria-selected="false" tabindex="-1">Filters</button>
+        </div>
+        <p id="chatStorageError" class="error small" role="status" hidden></p>
+        <p class="error small" id="chatStatusError" role="alert"></p>
+        <div class="chat-panel" id="chatMessagesPanel" role="tabpanel" aria-labelledby="chatTabMessages">
+        <div class="list" id="chatList"></div>
+        <div class="add-row" id="chatAddRow">
+          <button type="button" class="link primary-link" id="addChat" aria-expanded="false" aria-controls="chatEditor">+ Add chat</button>
+        </div>
+        <div id="chatEditorHome" hidden>
+          <form
+            class="chat-editor"
+            id="chatEditor"
+            hidden
+            autocomplete="off"
+            aria-labelledby="chatEditorTitle"
+          >
+            <h3 class="sr" id="chatEditorTitle"></h3>
+            <span id="chatCurrent" class="sr"></span>
+            <div class="chat-fields">
+              <label class="field-label chat-platform" id="chatPlatformField" hidden>Platform<select id="chatPlatform"></select></label>
+              <label class="field-label grow" id="chatChannelLine"><span id="chatChannelLabel">Channel</span><input id="chatChannel" class="mono" maxlength="2048" /></label>
+              <div class="field-label grow" id="chatKeyField" hidden>
+                <label id="chatKeyLabel" for="chatKey">API key</label>
+                <input type="password" id="chatKey" class="mono" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="chatKeyHelpText" />
+              </div>
+            </div>
+            <fieldset id="youtubeMode" class="youtube-mode" hidden><legend>YouTube chat</legend>
+              <label><input type="radio" name="youtubeMode" value="key" checked><span><b>API key</b></span></label>
+              <label><input type="radio" name="youtubeMode" value="no_key"><span><b>Public chat (experimental)</b></span></label>
+            </fieldset>
+            <p class="small muted" id="chatKeyHelp" hidden><span id="chatKeyHelpText"></span> <button type="button" class="external-link" id="chatKeyGet"></button></p>
+            <p class="error small" id="chatError" role="alert"></p>
+            <div class="row-end chat-commit">
+              <button type="button" class="link danger-link left" id="removeChat" hidden>Remove chat</button>
+              <button type="button" class="link" id="cancelChat">Cancel</button>
+              <button type="submit" class="btn primary" id="saveChat">Add chat</button>
+            </div>
+          </form>
+        </div>
+        <section class="chat-preview" aria-labelledby="chatSample">
+          <div class="chat-preview-head">
+            <span id="chatSample" class="chat-sample">Example chat</span>
+            <span class="choice" role="group" aria-label="Chat style"><button type="button" data-chat-style="platform">Simple</button><button type="button" data-chat-style="original">Platform</button></span>
+          </div>
+          <div class="chat-scene" aria-label="Example messages">
+            <div
+              class="chat-stack"
+              id="chatMessages"
+              aria-label="Incoming messages"
+            ></div>
+          </div>
+          <div class="chat-preview-foot">
+            <div class="item xs" id="twitchBadgeRow" hidden><div class="grow"><h3>Twitch badge pictures</h3><p class="sub" id="twitchBadgeStatus" role="status" hidden></p></div><span class="row-end" id="twitchBadgeActions"></span></div>
+            <p class="sub" id="twitchBadgeUnavailable">Twitch badge pictures are unavailable in this build.</p>
+          </div>
+        </section>
+        </div>
+        <div class="chat-settings-body" id="chatDockPanel" role="tabpanel" aria-labelledby="chatTabDock" tabindex="0" hidden>
+        <section class="section kinds-section" id="dockFilters" aria-labelledby="dockFiltersTitle">
+          <div class="section-head chat-head"><h2 id="dockFiltersTitle">What shows in the dock</h2></div>
+          <div id="surfaceFilters" class="what-shows">
+            <div class="tabs segmented" role="tablist" aria-label="Platform" id="chatFilterTabs"></div>
+            <div class="kind-checks" role="tabpanel" id="chatFilterRows"></div>
+            <label class="gift-minimum" id="giftMinimumRow" hidden><span class="grow">Minimum TikTok gift coins</span><input id="giftMinimum" class="short-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="off"></label>
+          </div>
+        </section>
+        <section class="section chat-group" aria-labelledby="dockLookTitle">
+          <h2 class="sr" id="dockLookTitle">Dock look</h2>
+          <div class="list">
+            <div class="item s"><span class="identity-tile" data-icon="type" aria-hidden="true"></span><div class="grow"><h3>Text size</h3></div><span class="choice" role="group" aria-label="Dock text size"><button type="button" data-dock-text="S">S</button><button type="button" data-dock-text="M">M</button><button type="button" data-dock-text="L">L</button><button type="button" data-dock-text="XL">XL</button></span></div>
+            <div class="item s">
+              <span class="identity-tile" data-icon="contrast" aria-hidden="true"></span>
+              <div class="grow"><h3>Look</h3></div>
+              <span class="choice" role="group" aria-label="Dock look">
+                <button type="button" data-dock-look="dark" aria-pressed="true">Dark</button><button type="button" data-dock-look="light" aria-pressed="false">Light</button>
+              </span>
+            </div>
+            <div class="item s"><span class="identity-tile" data-icon="at-sign" aria-hidden="true"></span><div class="grow"><h3>Highlight my channel</h3></div><button type="button" class="switch" role="switch" id="highlightMyName" aria-label="Highlight my channel in dock"></button></div>
+          </div>
+        </section>
+        <section class="section chat-group" aria-labelledby="dockTitle">
+          <div class="list">
+            <div class="item">
+              <span class="identity-tile" data-icon="panel-right" aria-hidden="true"></span>
+              <div class="grow">
+                <h2 id="dockTitle" class="row-title">OBS dock</h2>
+                <p class="sub dock-result" id="dockResult" role="status"></p>
+              </div>
+              <button type="button" class="link" id="dockManualToggle" aria-expanded="false" aria-controls="dockManual">Add it yourself</button>
+              <button type="button" class="link primary-link" id="addObsDock">Add to OBS</button>
+            </div>
+            <div class="dock-manual" id="dockManual" hidden>
+              <ol>
+                <li>In OBS, open Docks → Custom Browser Docks.</li>
+                <li>Name the dock Mora chat and paste its link.</li>
+                <li>Select Apply. The link also works after a restart.</li>
+              </ol>
+            </div>
+            <div class="item dock-streamlabs" id="streamlabsDock" hidden>
+              <span class="identity-tile" data-icon="app-window" aria-hidden="true"></span>
+              <div class="grow">
+                <h3>Dock in a browser window</h3>
+              </div>
+              <button type="button" class="link" id="copyStreamlabsDock">Copy dock link</button>
+            </div>
+            <div class="item" id="dockFoot">
+              <span class="identity-tile" data-icon="link" aria-hidden="true"></span>
+              <div class="grow">
+                <h3>Dock link</h3>
+                <p class="sub mono" id="dockLinkMasked" translate="no"></p>
+              </div>
+              <button type="button" class="link" id="copyDockLink">Copy</button>
+              <button type="button" class="link" id="newDockLink">New link</button>
+            </div>
+            <div class="item dock-confirm" id="dockConfirm" hidden>
+              <span class="identity-tile" data-icon="link" aria-hidden="true"></span>
+              <div class="grow">
+                <h3>Make a new link?</h3>
+                <p class="sub">The dock in OBS stops until you add it again.</p>
+              </div>
+              <button type="button" class="link" id="keepDockLink">Keep current</button>
+              <button type="button" class="link danger-link" id="confirmDockLink">Make new link</button>
+            </div>
+          </div>
+        </section>
+        </div>
+        <div class="chat-settings-body" id="chatStreamPanel" role="tabpanel" aria-labelledby="chatTabStream" tabindex="0" hidden>
+        <section class="section kinds-section" id="streamFilters" aria-labelledby="chatOnStreamTitle">
+          <div class="section-head chat-head">
+            <h2 id="chatOnStreamTitle" class="grow">Chat on stream</h2>
+            <button type="button" class="link" id="copyChatOverlay" hidden>Copy link</button>
+            <button type="button" class="link" id="copyTikTokChatOverlay" hidden>Copy TikTok-only link</button>
+            <button type="button" class="switch" role="switch" aria-checked="false" id="chatOverlayToggle" aria-label="Show chat on stream"></button>
+          </div>
+        </section>
+        <section class="section onstream-group" aria-label="Chat on stream settings">
+          <div class="list">
+            <div class="item s" id="onStreamSources"><span class="identity-tile" data-icon="users" aria-hidden="true"></span><div class="grow"><h3 id="chatSourcesTitle">Platforms</h3><p class="sub" id="chatSourcesNote" hidden></p></div><div class="choice platform-choice" id="chatSourceRows" role="group" aria-labelledby="chatSourcesTitle"></div></div>
+            <div class="item s"><span class="identity-tile" data-icon="message-circle" aria-hidden="true"></span><div class="grow"><h3 id="chatBubbleLookTitle">Bubbles</h3></div><span class="choice" role="group" aria-label="On-stream bubbles"><button type="button" data-chat-look="dark">Dark</button><button type="button" data-chat-look="light">Light</button></span></div>
+          </div>
+          <div class="list notes" id="chatPolicyNotes"></div>
+          <div class="list" id="delayBadgeRow">
+            <div class="item">
+              <span class="identity-tile" data-icon="timer" aria-hidden="true"></span>
+              <div class="grow">
+                <h3>Delay badge</h3>
+                <p class="sub mono" id="delayOverlayLink" translate="no" hidden></p>
+              </div>
+              <button type="button" class="link" id="copyDelayOverlay" hidden>Copy link</button>
+              <button type="button" class="switch" role="switch" aria-checked="false" id="overlayToggle" aria-label="Show my delay on stream"></button>
+            </div>
+          </div>
+        </section>
+        </div>
+        <div class="chat-settings-body" id="chatFiltersPanel" role="tabpanel" aria-labelledby="chatTabFilters" tabindex="0" hidden>
+        <section class="section" aria-labelledby="chatEmotesTitle">
+          <div class="section-head chat-head"><h2 id="chatEmotesTitle">Emotes</h2></div>
+          <div class="list" id="emoteSettings"></div>
+        </section>
+        <section class="section chat-group" aria-labelledby="chatHideTitle">
+          <div class="section-head chat-head"><h2 id="chatHideTitle">Hide</h2></div>
+          <div class="list">
+            <div class="item s"><span class="identity-tile" data-icon="bot" aria-hidden="true"></span><div class="grow"><h3>Common bots</h3></div><button type="button" class="switch" role="switch" id="hideCommonBots" aria-label="Hide common bots"></button></div>
+            <form id="hidePersonForm" class="item s chat-add"><span class="identity-tile" data-icon="user-x" aria-hidden="true"></span><label for="hidePerson" class="row-title">People</label><div class="token-field"><span class="chat-chips" id="hiddenPeople" role="list" aria-label="Hidden people"></span><input id="hidePerson" maxlength="40" placeholder="Add a username" aria-describedby="hidePersonHint"></div><p class="sr" id="hidePersonHint">Type a username, then press Enter.</p></form>
+          </div>
+        </section>
+        <section class="section chat-group" aria-labelledby="chatHighlightTitle">
+          <div class="section-head chat-head"><h2 id="chatHighlightTitle">Highlight in the dock</h2></div>
+          <div class="list">
+            <form id="highlightWordForm" class="item s chat-add"><span class="identity-tile" data-icon="highlighter" aria-hidden="true"></span><label for="highlightWord" class="row-title">Words</label><div class="token-field"><span class="chat-chips" id="highlightWords" role="list" aria-label="Highlighted words"></span><input id="highlightWord" maxlength="40" placeholder="Add a word or phrase" aria-describedby="highlightWordHint"></div><p class="sr" id="highlightWordHint">Type a word or phrase, then press Enter.</p></form>
+          </div>
+        </section>
+        <div id="chatPanelErrors">
+          <p class="small error" id="chatSettingsError" role="alert"></p>
+          <p class="small error" id="overlayError" role="alert"></p>
+        </div>
+        </div>
+      </section>
+      <section
+        class="view page"
+        id="view-health"
+        aria-labelledby="healthTitle"
+        hidden
+      >
+        <header class="page-head">
+          <h1 id="healthTitle">Health</h1>
+        </header>
+        <div class="tabs" role="tablist" aria-label="Health sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="healthNow"
+            id="tabNow"
+          >
+            Now</button
+          ><button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="healthLastStream" id="tabLastStream">Last stream</button><button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            aria-controls="healthHistory"
+            id="tabHistory"
+          >
+            History
+          </button>
 
-<section class="view page outputs" id="view-outputs" aria-labelledby="outputsTitle" hidden>
-<header class="page-head"><h1 id="outputsTitle">Outputs</h1><span class="muted" id="uploadNeed" hidden></span><span class="muted" id="outputCap" hidden>8 is the limit</span><button type="button" class="btn primary" id="addOutput" aria-haspopup="dialog">Add output</button></header>
-<div class="list two" id="outputList"></div>
-<p class="page-empty" id="outputsEmpty" hidden>No outputs yet</p>
-</section>
+        </div>
+        <div id="healthNow" role="tabpanel" aria-labelledby="tabNow">
+          <div class="now-row"><p class="now-summary" id="healthNowSummary" role="status"></p><button type="button" class="link primary-link" id="healthReset" hidden></button></div>
+          <section class="section" aria-labelledby="healthOutputsTitle">
+            <h2 id="healthOutputsTitle">Outputs</h2>
+            <div class="list health-list" id="healthOutputs"></div>
+          </section>
+          <section class="section" aria-labelledby="healthRelayTitle">
+            <h2 id="healthRelayTitle">Inputs</h2>
+            <div class="list health-list" id="healthInputStates"></div>
+          </section>
+          <section class="section" aria-labelledby="healthChatsTitle" hidden>
+            <h2 id="healthChatsTitle">Chats</h2>
+            <div class="list health-list" id="healthChats"></div>
+          </section>
+        </div>
+<div id="healthLastStream" role="tabpanel" aria-labelledby="tabLastStream" hidden><section id="lastStreamHistory" aria-label="Last stream" hidden></section><p class="muted" id="lastStreamEmpty">No finished broadcast yet</p></div>
+        <div id="healthHistory" role="tabpanel" aria-labelledby="tabHistory" hidden>
+          <div id="healthEvents" class="list history" role="region" aria-label="Observed events" tabindex="0"></div>
+          <div class="history-foot"><p class="small faint" id="historyCount"></p><button type="button" class="link" id="historyShowAll" hidden>Show all</button></div>
+        </div>
+ </section>
+      <section
+        class="view page"
+        id="view-settings"
+        aria-labelledby="settingsTitle"
+        hidden
+      >
+<header class="page-head"><h1 id="settingsTitle">Settings</h1></header>
+<div class="tabs" role="tablist" aria-label="Settings sections" id="settingsTabs"><button type="button" role="tab" id="settingsTabGeneral" aria-controls="settingsGeneral" aria-selected="true" tabindex="0">General</button><button type="button" role="tab" id="settingsTabShortcuts" aria-controls="settingsShortcuts" aria-selected="false" tabindex="-1">Shortcuts</button><button type="button" role="tab" id="settingsTabAlerts" aria-controls="settingsAlerts" aria-selected="false" tabindex="-1">Alerts</button><button type="button" role="tab" id="settingsTabAppearance" aria-controls="settingsAppearance" aria-selected="false" tabindex="-1">Appearance</button><button type="button" role="tab" id="settingsTabAbout" aria-controls="settingsAbout" aria-selected="false" tabindex="-1">About<span class="flag" id="aboutFlag" hidden><span class="sr"> update waiting</span></span></button></div>
+<div id="settingsGeneral" role="tabpanel" aria-labelledby="settingsTabGeneral"><h2 class="sr">General</h2><div class="list">
+          <div class="item">
+            <span class="identity-tile" data-icon="globe" aria-hidden="true"></span>
+            <div class="grow">
+              <label class="row-title" for="panelLanguage">Language</label>
+              <p class="sub" id="languageStatus" role="status"></p>
+            </div>
+            <button type="button" class="link primary-link" id="restartMora" hidden>Restart Mora</button>
+            <select class="short-input" id="panelLanguage" aria-describedby="languageStatus">
 
-<section class="view page chat" id="view-chat" aria-labelledby="chatTitle" hidden>
-<header class="page-head"><h1 id="chatTitle">Chat</h1>
-<div class="tabs" role="tablist" aria-label="Chat sections" id="chatTabs">
-<button type="button" role="tab" id="chatTabMessages" aria-controls="chatMessagesPanel" aria-selected="true" tabindex="0">Chats</button>
-<button type="button" role="tab" id="chatTabFilters" aria-controls="chatFiltersPanel" aria-selected="false" tabindex="-1">Messages</button>
-<button type="button" role="tab" id="chatTabDock" aria-controls="chatDockPanel" aria-selected="false" tabindex="-1">Dock</button>
-<button type="button" role="tab" id="chatTabStream" aria-controls="chatStreamPanel" aria-selected="false" tabindex="-1">On stream</button>
-</div>
-<div class="page-actions"><button type="button" class="btn primary" id="addChat" aria-haspopup="dialog">Add chat</button></div></header>
-<p id="chatStorageError" class="error note" role="status" hidden></p>
-<p class="error note" id="chatStatusError" role="alert"></p>
-<div class="stack" id="chatMessagesPanel" role="tabpanel" aria-labelledby="chatTabMessages">
-<div class="list two" id="chatList"></div>
-<p class="page-empty" id="chatNone" hidden>No chats yet</p>
-</div>
-<div class="stack" id="chatFiltersPanel" role="tabpanel" aria-labelledby="chatTabFilters" tabindex="0" hidden>
-<div class="picks" id="chatStyle" role="group" aria-label="Style">
-<button type="button" data-value="platform" aria-label="Simple"><span class="chat-scene" aria-hidden="true"><span class="chat-stack" id="chatMessagesSimple"></span></span><span class="pick-name">Simple</span></button>
-<button type="button" data-value="original" aria-label="Platform"><span class="chat-scene" aria-hidden="true"><span class="chat-stack" id="chatMessages"></span></span><span class="pick-name">Platform</span></button>
-</div>
-<div class="halves">
-<div class="insp">
-<section class="grp" aria-labelledby="chatEmotesTitle"><div class="hd"><h2 id="chatEmotesTitle">Emotes</h2></div>
-<div class="lns" id="emoteSettings" role="group" aria-labelledby="chatEmotesTitle" aria-describedby="emoteIpNote"></div>
-<p class="row-note" id="emoteIpNote">7TV, BetterTTV and FrankerFaceZ see your IP address</p>
-</section>
-<section class="grp" id="twitchBadges"><div class="item" id="twitchBadgeRow" hidden><div class="grow"><h2>Twitch badge pictures</h2><p class="sub" id="twitchBadgeStatus" role="status" hidden></p></div><span class="row-end" id="twitchBadgeActions"></span></div>
-<p class="row-note" id="twitchBadgeUnavailable" hidden>Twitch badge pictures are unavailable in this build.</p>
-</section>
-</div>
-<div class="insp">
-<section class="grp" aria-labelledby="chatHideTitle"><div class="hd"><h2 id="chatHideTitle">Hide</h2></div>
-<div class="ln"><span class="ln-t">Common bots</span><button type="button" class="switch" role="switch" aria-checked="false" id="hideCommonBots" aria-label="Hide common bots"></button></div>
-<div class="ln"><span class="ln-t">People</span><button type="button" class="val" id="editHiddenPeople" aria-haspopup="dialog" aria-label="Hidden people" aria-describedby="hiddenPeopleSummary"><span id="hiddenPeopleSummary"></span></button></div>
-</section>
-<section class="grp" aria-labelledby="chatHighlightTitle"><div class="hd"><h2 id="chatHighlightTitle">Highlight</h2></div>
-<div class="ln"><span class="ln-t">My channel</span><button type="button" class="switch" role="switch" aria-checked="false" id="highlightMyName" aria-label="Highlight my channel in the dock"></button></div>
-<div class="ln"><span class="ln-t">Words</span><button type="button" class="val" id="editHighlightWords" aria-haspopup="dialog" aria-label="Highlighted words" aria-describedby="highlightWordsSummary"><span id="highlightWordsSummary"></span></button></div>
-</section>
-</div>
-</div>
-</div>
-<div class="stack" id="chatDockPanel" role="tabpanel" aria-labelledby="chatTabDock" tabindex="0" hidden>
-<div class="halves" id="dockList">
-<section class="grp" aria-labelledby="dockTitle" id="chatDockRow"><div class="hd"><h2 id="dockTitle">Chat dock</h2><button type="button" class="link" id="addObsDock" aria-describedby="dockTitle">Add to OBS</button></div>
-<div class="dock-sample" id="dockScene" aria-hidden="true"><div class="dock-sample-head" id="dockSampleHead"></div><div class="dock-sample-lines"><div class="chat-stack" id="dockMessages"></div></div></div>
-<p class="row-note" id="dockResult" role="status"></p>
-<div class="ln"><span class="ln-t">Shows</span><button type="button" class="val" id="editChatDock" aria-haspopup="dialog" aria-label="Chat dock shows" aria-describedby="chatDockSummary"><span id="chatDockSummary"></span></button></div>
-</section>
-<section class="grp" aria-labelledby="viewersDockTitle" id="viewersDockRow"><div class="hd"><h2 id="viewersDockTitle">Viewers dock</h2><button type="button" class="link" id="addViewersDock" aria-describedby="viewersDockTitle">Add to OBS</button></div>
-<div class="dock-sample viewers-sample" id="viewersSample" aria-hidden="true"></div>
-<p class="row-note" id="viewersDockResult" role="status"></p>
-<div class="ln"><span class="ln-t">Shows</span><button type="button" class="val" id="editViewersDock" aria-haspopup="dialog" aria-label="Viewers dock shows" aria-describedby="viewersDockSummary"><span id="viewersDockSummary"></span></button></div>
-</section>
-</div>
-<section class="grp" aria-labelledby="bothDocksTitle"><div class="hd"><h2 id="bothDocksTitle">Both docks</h2></div>
-<div class="halves">
-<div class="ln"><span class="ln-t">Text size</span><div class="choices aa" id="dockText" role="group" aria-label="Text size"><button type="button" data-value="S" aria-label="Small" title="Small"><span aria-hidden="true">A</span></button><button type="button" data-value="M" aria-label="Medium" title="Medium"><span aria-hidden="true">A</span></button><button type="button" data-value="L" aria-label="Large" title="Large"><span aria-hidden="true">A</span></button><button type="button" data-value="XL" aria-label="Extra large" title="Extra large"><span aria-hidden="true">A</span></button></div></div>
-<div class="ln"><span class="ln-t">Colours</span><div class="choices" id="dockLook" role="group" aria-label="Colours"><button type="button" data-value="dark">Dark</button><button type="button" data-value="light">Light</button></div></div>
-</div>
-<p class="row-note" id="streamlabsDockNote" hidden>Open each link in a browser window beside Streamlabs.</p>
-</section>
-</div>
-<div class="stack" id="chatStreamPanel" role="tabpanel" aria-labelledby="chatTabStream" tabindex="0" hidden>
-<div class="halves">
-<section class="grp" aria-labelledby="chatOnStreamTitle"><div class="hd"><h2 id="chatOnStreamTitle">Chat</h2><button type="button" class="switch" role="switch" aria-checked="false" id="chatOverlayToggle" aria-label="Show chat on stream"></button></div>
-<div class="stream-scene" id="streamScene" aria-hidden="true"><div class="chat-stack" id="streamMessages"></div></div>
-<div class="ln"><span class="ln-t">Shows</span><button type="button" class="val" id="editChatOnStream" aria-haspopup="dialog" aria-label="Chat on stream shows" aria-describedby="chatOnStreamSummary"><span id="chatOnStreamSummary"></span></button></div>
-<div class="ln"><span class="ln-t">Bubbles</span><div class="choices" id="chatLook" role="group" aria-label="Chat bubbles"><button type="button" data-value="dark">Dark</button><button type="button" data-value="light">Light</button></div></div>
-<div class="ln" id="chatLinkRow" hidden><span class="ln-t">Browser source</span><button type="button" class="link" id="copyChatOverlay" aria-describedby="chatOnStreamTitle">Copy link</button></div>
-<p class="note warn" id="streamMixedWarn" role="status" hidden><span>Other platforms' chat will appear in your Twitch video. You're responsible for anything it shows.</span></p>
-</section>
-<section class="grp" aria-labelledby="delayBadgeTitle" id="delayBadgeRow"><div class="hd"><h2 id="delayBadgeTitle">Delay badge</h2><button type="button" class="switch" role="switch" aria-checked="false" id="overlayToggle" aria-label="Show my delay on stream"></button></div>
-<div class="stream-scene" id="badgeScene" aria-hidden="true"><span class="badge-sample" id="badgeSample"><i></i><b>Delay</b><span id="badgeSampleValue"></span></span></div>
-<div class="ln" id="badgeLinkRow" hidden><span class="ln-t">Browser source</span><button type="button" class="link" id="copyDelayOverlay" aria-describedby="delayBadgeTitle">Copy link</button></div>
-</section>
-</div>
-</div>
-<div id="chatPanelErrors"><p class="note error" id="chatSettingsError" role="alert"></p><p class="note error" id="overlayError" role="alert"></p></div>
-</section>
-
-<section class="view page" id="view-health" aria-labelledby="healthTitle" hidden>
-<header class="page-head"><h1 id="healthTitle">Health</h1>
-<div class="tabs" role="tablist" aria-label="Health sections">
-<button type="button" role="tab" id="tabNow" aria-controls="healthNow" aria-selected="true" tabindex="0">Now</button>
-<button type="button" role="tab" id="tabLastStream" aria-controls="healthLastStream" aria-selected="false" tabindex="-1">Last stream</button>
-<button type="button" role="tab" id="tabHistory" aria-controls="healthHistory" aria-selected="false" tabindex="-1">History</button>
-</div>
-<div class="page-actions" id="lastStreamActions" hidden><button type="button" class="btn" id="copySummary">Copy summary</button></div></header>
-<div class="stack" id="healthNow" role="tabpanel" aria-labelledby="tabNow">
-<div class="note" id="healthNowRow"><p class="grow" id="healthNowSummary" role="status"></p><button type="button" class="link primary-link" id="healthReset" hidden></button></div>
-<div class="sides">
-<div id="healthInputStates" role="group" aria-label="From OBS"></div>
-<div class="matrix" id="healthPlatforms" role="table" aria-label="Outputs and chats"></div>
-</div>
-</div>
-<div class="stack" id="healthLastStream" role="tabpanel" aria-labelledby="tabLastStream" hidden><section class="stack" id="lastStreamHistory" aria-label="Last stream" hidden></section><p class="page-empty" id="lastStreamEmpty">No finished broadcast yet</p></div>
-<div class="stack" id="healthHistory" role="tabpanel" aria-labelledby="tabHistory" hidden>
-<div class="history-panel"><div id="healthEvents" class="history" role="region" aria-label="Observed events" tabindex="0"></div><button type="button" class="link" id="historyShowAll" hidden></button></div>
-<p class="page-empty" id="historyCount" hidden></p>
-</div>
-</section>
-
-<section class="view page" id="view-settings" aria-labelledby="settingsTitle" hidden>
-<header class="page-head"><h1 id="settingsTitle">Settings</h1>
-<div class="tabs" role="tablist" aria-label="Settings sections" id="settingsTabs">
-<button type="button" role="tab" id="settingsTabGeneral" aria-controls="settingsGeneral" aria-selected="true" tabindex="0">General</button>
-<button type="button" role="tab" id="settingsTabAppearance" aria-controls="settingsAppearance" aria-selected="false" tabindex="-1">Appearance</button>
-<button type="button" role="tab" id="settingsTabAbout" aria-controls="settingsAbout" aria-selected="false" tabindex="-1">About<span class="flag" id="aboutFlag" hidden><span class="sr"> update waiting</span></span></button>
-</div></header>
-<p class="note error" id="panelLoadError" role="alert"></p>
-<p class="note error" id="settingsError" role="alert"></p>
-<div class="stack" id="settingsGeneral" role="tabpanel" aria-labelledby="settingsTabGeneral">
-<div class="halves">
-<div class="insp">
-<section class="grp" aria-labelledby="shortcutsHead"><div class="hd"><h2 id="shortcutsHead">Shortcuts</h2><button type="button" class="val" id="openShortcuts" aria-haspopup="dialog" aria-label="Edit shortcuts"><span>Edit</span></button></div>
-<div class="lns" id="shortcutRows"></div>
-</section>
-<section class="grp" aria-labelledby="alertsHead"><div class="hd"><h2 id="alertsHead">Alerts</h2><button type="button" class="val" id="openAlerts" aria-haspopup="dialog" aria-label="Edit alerts"><span>Edit</span></button></div>
-<div class="ln"><span class="ln-t">Broadcast alerts</span><button type="button" class="switch" role="switch" aria-checked="false" id="alertEnabledHere" aria-label="Broadcast alerts"></button></div>
-</section>
-</div>
-<div class="insp">
-<section class="grp" aria-labelledby="longestTitle"><div class="hd"><h2 id="longestTitle">Longest delay</h2><div class="choices" id="longestDelay" role="group" aria-labelledby="longestTitle" aria-describedby="longestHint"><button type="button" data-value="60">1 min</button><button type="button" data-value="120">2 min</button><button type="button" data-value="180">3 min</button></div></div>
-<p class="row-note" id="longestHint"></p>
-</section>
-<section class="grp"><div class="hd"><h2><label for="panelLanguage">Language</label></h2><span class="sel"><select id="panelLanguage" aria-describedby="languageStatus"></select></span></div>
-<p class="row-note" id="languageStatus" role="status"></p>
-<button type="button" class="btn" id="restartMora" hidden>Restart Mora</button>
-</section>
-<section class="grp" aria-labelledby="windowsTitle"><div class="hd"><h2 id="windowsTitle">Windows</h2></div>
-<div class="ln"><span class="ln-t">Start with Windows</span><button type="button" class="switch" role="switch" aria-checked="false" id="startWithWindows" aria-label="Start with Windows"></button></div>
-<div class="ln" id="startMinimisedRow"><span class="ln-t">Start minimised</span><button type="button" class="switch" role="switch" aria-checked="false" id="startMinimised" aria-label="Start minimised"></button></div>
-<div class="ln"><span class="ln-t">Keep running when closed</span><button type="button" class="switch" role="switch" aria-checked="false" id="closeToTray" aria-label="Keep running when closed" aria-describedby="closeToTrayHint"></button></div>
-<p class="row-note" id="closeToTrayHint">Quit from the tray icon</p>
-</section>
-</div>
-</div>
-</div>
-<div class="stack" id="settingsAppearance" role="tabpanel" aria-labelledby="settingsTabAppearance" hidden>
-<div class="split">
-<div class="preview" aria-hidden="true"><div class="pv"><div class="pv-top"><b>Mora</b><i class="on">Live</i><i>Outputs</i><i>Chat</i><i>Health</i><i>Setup</i><i>Settings</i></div><div class="pv-mid"><span class="pv-nudge" id="previewLess"></span><strong>30<small>s</small></strong><span class="pv-nudge" id="previewMore"></span></div><div class="pv-pre"><i>Live</i><i>10 s</i><i class="on">30 s</i><i>60 s</i><i>2 min</i></div><p id="previewSentence"></p></div></div>
-<div class="insp">
-<section class="grp" aria-labelledby="modeTitle"><div class="hd"><h2 id="modeTitle">Mode</h2></div>
-<div class="choices wide" id="themeModes" role="group" aria-labelledby="modeTitle"></div>
-</section>
-<section class="grp" aria-labelledby="themeTitle"><div class="hd"><h2 id="themeTitle">Theme</h2><span class="nowname" id="themeName"></span></div>
-<div class="dots" id="themeChoices" role="group" aria-labelledby="themeTitle"></div>
-</section>
-<section class="grp" aria-labelledby="accentTitle"><div class="hd"><h2 id="accentTitle">Accent</h2><span class="nowname" id="accentName"></span></div>
-<div class="dots" id="accentChoices" role="group" aria-labelledby="accentTitle"></div>
-<button type="button" class="link" id="accentReset" hidden>Reset to default</button>
-</section>
-</div>
-</div>
-</div>
-<div class="stack" id="settingsAbout" role="tabpanel" aria-labelledby="settingsTabAbout" hidden>
-<div class="about"><span class="mora-tile"><img src="app-icon.png" alt="" /></span><h2>Mora <span class="num" id="installedVersion"></span></h2><p class="sub num" id="updateState" role="status">Checking for updates&hellip;</p><button type="button" class="btn primary" id="installUpdate" disabled>Install</button></div>
-<div class="foot-strip">
-<button type="button" class="foot-item" id="whatsNew" aria-haspopup="dialog">What's new</button>
-<button type="button" class="foot-item external-link" id="settingsGuide">Setup guide</button>
-<button type="button" class="foot-item" id="openReport" aria-haspopup="dialog">Report a problem</button>
-<button type="button" class="foot-item" id="openData" aria-haspopup="dialog">Your data</button>
-<button type="button" class="foot-item" id="showDonationQr" aria-haspopup="dialog" disabled>Donate</button>
-</div>
-</div>
-</section>
-</main>
-<div class="toast" id="toast" role="status" aria-live="polite" popover="manual"></div>
-
-<!-- Pop-ups. A sheet has a centred title, grouped rows and its buttons at the bottom; an alert (.ask) asks one question. -->
-<dialog class="pop" id="outputDialog" aria-labelledby="outputEditorTitle" aria-describedby="outputDialogSub">
-<form id="outputEditor" autocomplete="off">
-<div class="pop-head">
-<button type="button" class="pop-back" id="outputBack" aria-label="Back" hidden></button>
-<span class="pop-tile" id="outputDialogTile" hidden></span>
-<div class="grow"><h2 class="pop-title" id="outputEditorTitle">Add output</h2><p class="sub" id="outputDialogSub" hidden></p></div>
-</div>
-<div class="pop-body">
-<div class="list service-list" id="outputServices" role="group" aria-label="Output service">
-<button type="button" class="item go-row" data-service="twitch"><span class="row-title grow">Twitch</span></button>
-<button type="button" class="item go-row" data-service="youtube"><span class="row-title grow">YouTube</span></button>
-<button type="button" class="item go-row" data-service="tiktok"><span class="row-title grow">TikTok</span></button>
-<button type="button" class="item go-row" data-service="kick"><span class="row-title grow">Kick</span></button>
-<button type="button" class="item go-row" data-service="custom"><span class="row-title grow">Custom</span></button>
-</div>
-<div class="choices" id="tiktokMethod" aria-label="TikTok connection method" hidden><button type="button" id="tiktokAutomatic" aria-pressed="true">Streamlabs</button><button type="button" id="tiktokManual" aria-pressed="false">Stream key</button></div>
-<div class="pop-group" id="tiktokManaged" hidden>
-<div class="list"><div class="item tiktok-account"><div class="grow"><h3 id="tiktokAccount">TikTok via Streamlabs</h3><p class="sub" id="tiktokConnectionState" role="status"></p></div><button type="button" class="link primary-link external-link" id="tiktokConnect">Connect</button><button type="button" class="link" id="tiktokCancelLogin" hidden>Cancel sign-in</button><button type="button" class="link" id="tiktokDisconnect" hidden>Disconnect</button></div>
-<details id="tiktokTokenFallback"><summary class="item">Use a Streamlabs token</summary><div class="item field-row"><div class="grow"><label class="row-title" for="tiktokToken">Streamlabs token</label><input type="password" id="tiktokToken" maxlength="1600" autocomplete="off" spellcheck="false" /></div><button type="button" class="link" id="tiktokConnectToken" aria-label="Connect with token">Connect</button></div></details></div>
-<p class="row-note">Mora gets each stream's key from Streamlabs. Your TikTok account needs LIVE access there. <button type="button" class="external-link" data-live-center>LIVE Center</button></p>
-<p class="error small" id="tiktokError" role="alert"></p>
-<div class="pop-actions" id="tiktokAccessHelp" hidden><button type="button" class="link external-link" id="tiktokApplyAccess">Apply for access</button><button type="button" class="link external-link" id="tiktokAccessGuide">Setup guide</button><button type="button" class="link" id="tiktokCheckAccess">Check again</button></div>
-<div class="pop-actions" id="tiktokRecovery" hidden><button type="button" class="link" id="tiktokConfirmEnded">I ended it in LIVE Monitor</button></div>
-<p class="note" id="tiktokActivity" role="status" hidden>To edit TikTok, stop streaming and let the delay finish.</p>
-<div class="list" id="tiktokFields">
-<label class="item field-row"><span class="grow"><span class="row-title">Title</span><input id="tiktokTitle" maxlength="140" aria-describedby="outputError" /></span></label>
-<div class="item field-row"><div class="grow"><label class="row-title" for="tiktokGame">Game</label><input id="tiktokGame" list="tiktokGames" maxlength="160" value="Other" placeholder="Choose a game or Other" autocomplete="off"/></div><button type="button" class="link" id="tiktokFindGame" aria-label="Find game">Find</button><datalist id="tiktokGames"><option value="Other" data-category=""></option></datalist></div>
-<div class="item pick-line"><span class="row-title grow">Audience</span><div class="choices" id="tiktokAudience" role="group" aria-label="Audience"><button type="button" data-value="everyone">Everyone</button><button type="button" data-value="adults">18+</button></div></div>
-</div>
-</div>
-<div class="list" id="outputConnection">
-<label class="item menu-row" id="regionField"><span class="grow"><span class="row-title">Server</span><select id="outputRegion" aria-label="Server"></select></span></label>
-<label class="item field-row" id="serverField" hidden><span class="grow"><span class="row-title">Server URL</span><input id="outputServer" placeholder="rtmp:// or rtmps://" maxlength="2048" /></span></label>
-<label class="item field-row" id="outputKeyField"><span class="grow"><span class="row-title" id="outputKeyLabel">Stream key</span><input type="password" id="outputKey" maxlength="4096" placeholder="Paste key" autocomplete="off" aria-describedby="outputKeyWhere" /></span></label>
-</div>
-<p class="row-note" id="outputKeyNote"><span id="outputKeyWhere"></span> <button type="button" class="external-link" data-live-center id="tiktokKeyLiveCenter" hidden>LIVE Center</button></p>
-<div class="list" id="outputLook">
-<label class="item field-row" id="outputNameField"><span class="grow"><span class="row-title">Name</span><input id="outputName" maxlength="80" placeholder="Output name" /></span></label>
-<div class="item pick-line"><span class="row-title grow">Video</span><div class="choices" id="outputOrientation" role="group" aria-label="Video"><button type="button" data-value="landscape">Landscape</button><button type="button" data-value="vertical">Vertical</button></div></div>
-</div>
-<p class="row-note" id="verticalHint" hidden>Vertical needs Aitum Vertical in OBS. <button type="button" class="link" id="verticalHintSetup">Set it up</button></p>
-<p class="error small" id="outputError" role="alert"></p>
-<p class="note warn" id="outputLiveWarn" role="status" hidden></p>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn danger left" id="removeOutput" hidden>Remove</button>
-<button type="button" class="btn" id="cancelOutput">Cancel</button
-><button type="submit" class="btn primary" id="saveOutput">Save</button>
-</div>
-</form>
-</dialog>
-
-<dialog class="pop" id="chatDialog" aria-labelledby="chatEditorTitle" aria-describedby="chatCurrent">
-<form id="chatEditor" autocomplete="off">
-<div class="pop-head">
-<button type="button" class="pop-back" id="chatBack" aria-label="Back" hidden></button>
-<span class="pop-tile" id="chatDialogTile"></span>
-<div class="grow"><h2 class="pop-title" id="chatEditorTitle"></h2><p class="sub" id="chatCurrent" hidden></p></div>
-</div>
-<div class="pop-body">
-<div class="list service-list" id="chatServices" role="group" aria-label="Platform" hidden></div>
-<fieldset id="youtubeMode" class="choices" hidden><legend class="sr">YouTube chat</legend>
-<label><input type="radio" name="youtubeMode" value="key" checked><span>API key</span></label>
-<label><input type="radio" name="youtubeMode" value="no_key"><span>No key (experimental)</span></label>
-</fieldset>
-<div class="list" id="chatFields">
-<label class="item field-row"><span class="grow"><span class="row-title" id="chatChannelLabel">Channel</span><input id="chatChannel" maxlength="2048" /></span></label>
-<label class="item field-row" id="chatKeyField" hidden><span class="grow"><span class="row-title" id="chatKeyLabel">API key</span><input type="password" id="chatKey" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="chatKeyHelpText" /></span></label>
-</div>
-<p class="row-note" id="chatKeyHelp" hidden><span id="chatKeyHelpText"></span> <button type="button" class="external-link" id="chatKeyGet"></button></p>
-<p class="error small" id="chatError" role="alert"></p>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn danger left" id="removeChat" hidden>Remove</button>
-<button type="button" class="btn" id="cancelChat">Cancel</button
-><button type="submit" class="btn primary" id="saveChat">Add</button>
-</div>
-</form>
-</dialog>
-
-<dialog class="pop" id="kindsDialog" aria-labelledby="kindsTitle">
-<div class="pop-head"><h2 class="pop-title" id="kindsTitle">Chat dock</h2></div>
-<div class="pop-body">
-<div class="choices" id="kindsPlatforms" role="group" aria-label="Platform"></div>
-<div class="kinds-panel">
-<div class="list" id="streamSourceRow" hidden><div class="item toggle"><h3 class="grow" id="streamSourceLabel"></h3><button type="button" class="switch" role="switch" id="streamSourceToggle" aria-labelledby="streamSourceLabel"></button></div></div>
-<div class="list" id="chatFilterRows" role="group" aria-labelledby="kindsTitle"></div>
-<div class="list" id="tiktokExtras"><label class="item" id="giftMinimumRow" hidden><span class="row-title grow">Smallest gift shown</span><input id="giftMinimum" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="off" aria-label="Smallest TikTok gift shown, in coins"><span class="row-value">coins</span></label>
-<div class="item toggle" id="hideMarksRow" hidden><h3 class="grow" id="hideMarksLabel">Hide platform logos on stream</h3><button type="button" class="switch" role="switch" aria-checked="false" id="hideMarksToggle" aria-labelledby="hideMarksLabel"></button></div>
-<div class="item" id="tiktokLinkRow" hidden><h3 class="grow">TikTok-only link</h3><button type="button" class="link" id="copyTikTokChatOverlay" aria-label="Copy TikTok-only link">Copy</button></div></div>
-<p class="note warn" id="hideMarksWarn" hidden><span>TikTok may show your LIVE to fewer people when it points viewers to other platforms.</span></p>
-</div>
-</div>
-<div class="pop-foot"><button type="button" class="btn left" id="dockManualToggle" aria-haspopup="dialog">Dock link</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="viewersDialog" aria-labelledby="viewersDialogTitle">
-<div class="pop-head"><h2 class="pop-title" id="viewersDialogTitle">Viewers dock</h2></div>
-<div class="pop-body">
-<div class="dock-sample viewers-sample" id="viewersDialogSample" aria-hidden="true"></div>
-<div class="choices wide" role="group" aria-label="Viewers dock shows"><button type="button" data-viewers-show="both" aria-pressed="true">Total and platforms</button><button type="button" data-viewers-show="total" aria-pressed="false">Total only</button><button type="button" data-viewers-show="platforms" aria-pressed="false">Platforms only</button></div>
-</div>
-<div class="pop-foot"><button type="button" class="btn left" id="viewersManualToggle" aria-haspopup="dialog">Dock link</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="dockManualDialog" aria-labelledby="dockManualTitle">
-<div class="pop-head"><h2 class="pop-title" id="dockManualTitle">Add Mora chat yourself</h2></div>
-<div class="pop-body">
-<ol class="list steps" id="dockManual"><li class="item">In OBS, open Docks → Custom Browser Docks.</li><li class="item" id="dockManualName">Name the dock Mora chat and paste this link.</li><li class="item">Select Apply. The link keeps working after a restart.</li></ol>
-<div class="list"><div class="item copyline"><span class="row-title">Link</span><span class="row-value mono" id="dockManualLink" translate="no"></span><button type="button" class="link" id="copyDockManual">Copy</button></div></div>
-<p class="row-note" id="dockManualFind" hidden></p>
-</div>
-<div class="pop-foot"><button type="button" class="btn left" id="newDockLink" aria-haspopup="dialog">New link</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="peopleDialog" aria-labelledby="peopleTitle">
-<div class="pop-head"><h2 class="pop-title" id="peopleTitle">Hidden people</h2></div>
-<div class="pop-body">
-<form class="list" id="hidePersonForm"><div class="item add-line"><input id="hidePerson" maxlength="40" placeholder="Username" aria-label="Add a username to hide" autocomplete="off"><button type="submit" class="link">Add</button></div></form>
-<div class="list tag-list" id="hiddenPeople" role="list" aria-label="Hidden people"></div>
-<p class="tag-empty">Nobody hidden</p>
-</div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="wordsDialog" aria-labelledby="wordsTitle">
-<div class="pop-head"><h2 class="pop-title" id="wordsTitle">Highlighted words</h2></div>
-<div class="pop-body">
-<form class="list" id="highlightWordForm"><div class="item add-line"><input id="highlightWord" maxlength="40" placeholder="Word or phrase" aria-label="Add a word or phrase to highlight" autocomplete="off"><button type="submit" class="link">Add</button></div></form>
-<div class="list tag-list" id="highlightWords" role="list" aria-label="Highlighted words"></div>
-<p class="tag-empty">No words yet</p>
-</div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="sendDialog" aria-labelledby="sendTitle">
-<div class="pop-head"><h2 class="pop-title" id="sendTitle">Send OBS to Mora</h2></div>
-<div class="pop-body">
-<div class="choices" id="encoderChoice" role="group" aria-label="Streaming app"><button type="button" data-encoder="obs" aria-pressed="true">OBS</button><button type="button" data-encoder="slobs" aria-pressed="false">Streamlabs</button></div>
-<div class="list" id="obsAuto"><div class="item"><div class="grow"><h3>Set up OBS for me</h3><p class="sub" id="obsAutoState" role="status"></p></div><button type="button" class="link primary-link" id="obsAutoRun" aria-label="Set up OBS">Set up</button></div></div>
-<div class="list"><div class="item copyline"><span class="row-title">Server</span><span class="row-value mono" id="ingestUrl">Loading server&hellip;</span><button type="button" class="link" id="copyServer" aria-label="Copy server">Copy</button></div>
-<div class="item copyline"><span class="row-title">Stream key</span><span class="row-value mono" id="publishToken">Loading key&hellip;</span><button type="button" class="link" id="showPublish" aria-pressed="false" aria-label="Show Mora key">Show</button><button type="button" class="link" id="copyPublish" aria-label="Copy Mora key">Copy</button></div></div>
-<p class="row-note" id="encoderPath"></p>
-</div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="verticalDialog" aria-labelledby="verticalSetupTitle">
-<div class="pop-head"><h2 class="pop-title" id="verticalSetupTitle">Vertical video</h2></div>
-<div class="pop-body">
-<div class="list checklist" id="aitumSteps">
-<div class="item" id="obsRow"><span class="check-number" aria-hidden="true">1</span><h3 class="grow">OBS connection</h3><span class="row-value check-state" id="obsSceneState" role="status">Not connected</span><button type="button" class="link" id="obsSceneEdit" aria-haspopup="dialog">Connect</button></div>
-<div class="item" id="aitumRow"><span class="check-number" aria-hidden="true">2</span><h3 class="grow">Aitum Vertical plugin</h3><span class="row-value check-state" id="aitumState" role="status">Checking…</span><button type="button" class="link external-link" id="getAitum" aria-label="Get Aitum Vertical">Get</button></div>
-<div class="item" id="verticalStreamRow"><span class="check-number" aria-hidden="true">3</span><h3 class="grow">Vertical stream sends to Mora</h3><span class="row-value check-state" id="verticalStreamState">Not yet</span></div>
-<div class="item" id="verticalKeyframesRow"><span class="check-number" aria-hidden="true">4</span><h3 class="grow">Vertical keyframes every 2 s</h3><span class="row-value check-state" id="verticalKeyframesState">Not yet</span></div>
-<div class="item" id="verticalOutputStep"><span class="check-number" aria-hidden="true">5</span><h3 class="grow">An output uses Vertical video</h3><span class="row-value check-state" id="verticalOutputState" translate="no">None</span><button type="button" class="link" data-goto="outputs" id="verticalOutputsLink">Open Outputs</button></div>
-</div>
-<section aria-labelledby="verticalStreamTitle"><h3 class="group-label" id="verticalStreamTitle">Vertical stream</h3><div class="list" role="group" aria-labelledby="verticalStreamTitle">
-<div class="item copyline"><span class="row-title">Server</span><span class="row-value mono" id="verticalServer"></span><button type="button" class="link" id="copyVerticalServer" aria-label="Copy server">Copy</button></div>
-<div class="item copyline"><span class="row-title">Stream key</span><span class="row-value mono" aria-hidden="true">••••••••••••••••</span><button type="button" class="link" id="copyVerticalKey" aria-label="Copy vertical key">Copy</button></div>
-</div></section>
-<p class="small error" id="obsSceneLoadError" role="alert"></p>
-<p class="small error" role="alert" id="aitumError" hidden></p>
-</div>
-<div class="pop-foot"><button type="button" class="btn left" id="aitumSetup" aria-label="Check vertical stream again">Check again</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="obsSceneDialog" aria-labelledby="obsSceneTitle" aria-describedby="obsSceneHelp">
-<form id="obsSceneEditor" autocomplete="off">
-<div class="pop-head"><h2 class="pop-title" id="obsSceneTitle">OBS connection</h2></div>
-<div class="pop-body">
-<div class="list">
-<label class="item field-row"><span class="grow"><span class="row-title">Port</span><input id="obsScenePort" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" value="4455"></span></label>
-<label class="item field-row"><span class="grow"><span class="row-title">Password</span><input id="obsScenePassword" type="password" autocomplete="off" maxlength="256"></span></label>
-</div>
-<p class="row-note" id="obsSceneHelp">OBS → Tools → WebSocket Server Settings.</p>
-<p class="small error" id="obsSceneError" role="alert"></p>
-</div>
-<div class="pop-foot"><button type="button" class="btn danger left" id="obsSceneStop" hidden>Disconnect</button><button type="button" class="btn" id="obsSceneCancel">Cancel</button><button type="submit" class="btn primary" id="obsSceneSubmit">Connect</button></div>
-</form>
-</dialog>
-
-<dialog class="pop wide" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
-<div class="pop-head"><h2 class="pop-title" id="shortcutsTitle">Shortcuts</h2></div>
-<div class="pop-body" id="settingsShortcuts">
-<div class="keyboard" id="keyboardPicture" aria-hidden="true"></div>
-<div class="two-cols"><div class="list">
-<div class="item key-row"><h3 class="grow">Apply 30 s</h3><button type="button" class="clear" data-clear-shortcut="add" aria-label="Clear Apply 30 s shortcut"></button><button type="button" class="kbd empty" id="shortcutAdd">Set key</button></div>
-<div class="item key-row"><h3 class="grow">Apply 60 s</h3><button type="button" class="clear" data-clear-shortcut="p60" aria-label="Clear Apply 60 s shortcut"></button><button type="button" class="kbd empty" id="shortcutP60">Set key</button></div>
-<div class="item key-row"><h3 class="grow">Apply 2 min</h3><button type="button" class="clear" data-clear-shortcut="p120" aria-label="Clear Apply 2 min shortcut"></button><button type="button" class="kbd empty" id="shortcutP120">Set key</button></div>
-</div><div class="list">
-<div class="item key-row"><h3 class="grow">Back to live</h3><button type="button" class="clear" data-clear-shortcut="remove" aria-label="Clear Back to live shortcut"></button><button type="button" class="kbd empty" id="shortcutRemove">Set key</button></div>
-<div class="item key-row"><h3 class="grow">Skip 10 s</h3><button type="button" class="clear" data-clear-shortcut="ahead10" aria-label="Clear Skip 10 s shortcut"></button><button type="button" class="kbd empty" id="shortcutAhead10">Set key</button></div>
-<div class="item key-row"><h3 class="grow">Skip 30 s</h3><button type="button" class="clear" data-clear-shortcut="ahead30" aria-label="Clear Skip 30 s shortcut"></button><button type="button" class="kbd empty" id="shortcutAhead30">Set key</button></div>
+            </select>
+          </div>
+          <div class="item">
+            <span class="identity-tile" data-icon="timer" aria-hidden="true"></span>
+            <div class="grow">
+              <h3 class="row-title" id="longestTitle">Longest delay</h3>
+              <p class="sub" id="longestHint"></p>
+            </div>
+            <div class="choice" id="longestChoices" role="group" aria-labelledby="longestTitle">
+              <button type="button" data-longest="60">1 min</button
+              ><button type="button" data-longest="120">2 min</button
+              ><button type="button" data-longest="180">3 min</button>
+            </div>
+          </div>
+          </div><h2 class="group-label">Window</h2><div class="list">
+          <div class="item"><span class="identity-tile" data-icon="power" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Start with Windows</h3></div><button type="button" class="switch" role="switch" id="startWithWindows" aria-label="Start with Windows"></button></div>
+          <div class="item"><span class="identity-tile" data-icon="minimize-2" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Start minimised</h3><p class="sub" id="startMinimisedHint" hidden>Turn on Start with Windows first.</p></div><button type="button" class="switch" role="switch" id="startMinimised" aria-label="Start minimised" aria-describedby="startMinimisedHint"></button></div>
+          <div class="item">
+            <span class="identity-tile" data-icon="inbox" aria-hidden="true"></span>
+            <div class="grow"><h3 class="row-title">Keep running when closed</h3><p class="sub" id="closeToTrayHint">Closing hides Mora in the notification area. Quit from its icon.</p></div>
+            <button type="button" class="switch" role="switch" id="closeToTray" aria-label="Keep running when closed" aria-describedby="closeToTrayHint"></button>
+          </div>
 </div></div>
-<div class="list"><div class="item toggle"><div class="grow"><h3>Shortcut sound</h3><p class="sub" id="shortcutSoundHint">Viewers may hear it</p></div><button type="button" class="switch" role="switch" aria-checked="false" id="shortcutSound" aria-label="Play a sound when a shortcut works" aria-describedby="shortcutSoundHint"></button></div></div>
-<p class="row-note" id="streamDeckNote">On a Stream Deck, use System › Hotkey with the same keys</p>
-<p class="small error" id="shortcutError" role="alert"></p>
+<div id="settingsShortcuts" role="tabpanel" aria-labelledby="settingsTabShortcuts" hidden><h2 class="sr">Shortcuts</h2>          <div class="list settings-shortcuts">
+          <div class="item"><span class="identity-tile" data-icon="rewind" aria-hidden="true"></span><h3 class="grow row-title">Apply 30 s delay</h3><button type="button" class="kbd" id="shortcutAdd">Ctrl+Alt+D</button><button type="button" class="clear" data-clear-shortcut="add" aria-label="Clear Apply 30 s delay shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="rewind" aria-hidden="true"></span><h3 class="grow row-title">Apply 60 s delay</h3><button type="button" class="kbd empty" id="shortcutP60">Set key</button><button type="button" class="clear" data-clear-shortcut="p60" aria-label="Clear Apply 60 s delay shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="rewind" aria-hidden="true"></span><h3 class="grow row-title">Apply 2 min delay</h3><button type="button" class="kbd empty" id="shortcutP120">Set key</button><button type="button" class="clear" data-clear-shortcut="p120" aria-label="Clear Apply 2 min delay shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="radio" aria-hidden="true"></span><h3 class="grow row-title">Back to live</h3><button type="button" class="kbd" id="shortcutRemove">Ctrl+Alt+R</button><button type="button" class="clear" data-clear-shortcut="remove" aria-label="Clear Back to live shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="fast-forward" aria-hidden="true"></span><h3 class="grow row-title">Skip 10 s</h3><button type="button" class="kbd empty" id="shortcutAhead10">Set key</button><button type="button" class="clear" data-clear-shortcut="ahead10" aria-label="Clear Skip 10 s shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="fast-forward" aria-hidden="true"></span><h3 class="grow row-title">Skip 30 s</h3><button type="button" class="kbd empty" id="shortcutAhead30">Set key</button><button type="button" class="clear" data-clear-shortcut="ahead30" aria-label="Clear Skip 30 s shortcut">&times;</button></div>
+          <div class="item"><span class="identity-tile" data-icon="layout-grid" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Stream Deck</h3><p class="sub">Add System › Hotkey to a key and press the same shortcut in it.</p></div></div>
+          </div>
 </div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
+<div id="settingsAlerts" role="tabpanel" aria-labelledby="settingsTabAlerts" hidden><h2 class="sr">Alerts</h2>          <div class="settings-alerts">
+            <div class="item"><span class="identity-tile" data-icon="bell" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Broadcast alerts</h3></div><button type="button" class="link" id="testAlert">Test</button><button type="button" class="switch" role="switch" id="alertEnabled" aria-label="Broadcast alerts"></button></div>
+            <div id="alertOptions">
+              <h2 class="group-label">Alert me when</h2>
+              <div class="item"><span class="identity-tile" data-icon="video-off" aria-hidden="true"></span><div class="grow"><h3 class="row-title">OBS stops sending</h3></div><button type="button" class="switch" role="switch" data-alert="input_stall" aria-label="OBS stops sending"></button></div>
+              <div class="item"><span class="identity-tile" data-icon="wifi-off" aria-hidden="true"></span><div class="grow"><h3 class="row-title">An output drops or keeps retrying</h3></div><button type="button" class="switch" role="switch" data-alert="output_down" aria-label="An output drops or keeps retrying"></button></div>
+              <div class="item"><span class="identity-tile" data-icon="wifi" aria-hidden="true"></span><div class="grow"><h3 class="row-title">An output is back</h3></div><button type="button" class="switch" role="switch" data-alert="output_back" aria-label="An output is back"></button></div>
+              <h2 class="group-label">How alerts appear</h2>
+              <div class="item"><span class="identity-tile" data-icon="message-square" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Show a Windows notification</h3></div><button type="button" class="switch" role="switch" data-alert="notification" aria-label="Show a Windows notification"></button></div>
+              <div class="item"><span class="identity-tile" data-icon="volume-2" aria-hidden="true"></span><div class="grow"><h3 class="row-title">Play a sound</h3><p class="sub">Viewers may hear alerts if OBS captures desktop audio.</p></div><button type="button" class="switch" role="switch" data-alert="sound" aria-label="Play a sound"></button></div>
+            </div>
 
-<dialog class="pop" id="alertsDialog" aria-labelledby="alertsTitle">
-<div class="pop-head"><h2 class="pop-title" id="alertsTitle">Alerts</h2></div>
-<div class="pop-body" id="settingsAlerts">
-<p class="small error" id="alertError" role="alert"></p>
-<div class="list"><div class="alert-scene" aria-hidden="true"><div class="alert-sample"><p><img src="app-icon.png" alt="">Mora</p><b>YouTube output dropped</b><span>Mora is retrying this output.</span></div></div>
-<div class="item toggle"><h3 class="grow">Broadcast alerts</h3><button type="button" class="link" id="testAlert">Test</button><button type="button" class="switch" role="switch" aria-checked="false" id="alertEnabled" aria-label="Broadcast alerts"></button></div></div>
-<div id="alertOptions" class="stack">
-<section aria-labelledby="alertWhenTitle"><h3 class="group-label" id="alertWhenTitle">Alert me when</h3><div class="list" role="group" aria-labelledby="alertWhenTitle">
-<div class="item toggle"><h3 class="grow">OBS stops sending</h3><button type="button" class="switch" role="switch" data-alert="input_stall" aria-label="OBS stops sending"></button></div>
-<div class="item toggle"><h3 class="grow">An output is back</h3><button type="button" class="switch" role="switch" data-alert="output_back" aria-label="An output is back"></button></div>
-<div class="item toggle"><h3 class="grow">An output drops or keeps retrying</h3><button type="button" class="switch" role="switch" data-alert="output_down" aria-label="An output drops or keeps retrying"></button></div>
-</div></section>
-<section aria-labelledby="alertHowTitle"><h3 class="group-label" id="alertHowTitle">How alerts appear</h3><div class="list" role="group" aria-labelledby="alertHowTitle">
-<div class="item toggle"><h3 class="grow">Windows notification</h3><button type="button" class="switch" role="switch" data-alert="notification" aria-label="Windows notification"></button></div>
-<div class="item toggle"><div class="grow"><h3>Sound</h3><p class="sub" id="alertSoundHint">Viewers may hear it</p></div><button type="button" class="switch" role="switch" data-alert="sound" aria-label="Sound" aria-describedby="alertSoundHint"></button></div>
-</div></section>
+          </div>
 </div>
-</div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
+<div id="settingsAppearance" role="tabpanel" aria-labelledby="settingsTabAppearance" hidden><h2>Theme</h2><div id="appearance" class="swatches" role="group" aria-label="Theme"></div>
+<h2>Accent</h2><div id="accentChoices" class="swatches" role="group" aria-label="Accent"></div>
+<div id="colourPicker" hidden><div class="colour-picker"><span id="colourPreview" aria-hidden="true"></span><label>Colour<input id="colourHue" class="hue" type="range" min="0" max="359" value="0" aria-label="Accent colour"></label><label>Brightness<input id="colourBrightness" type="range" min="0" max="100" value="100"></label><label class="hex-field">Hex<input id="colourHex" class="mono" maxlength="7" value="#5B5BD6"></label></div><p id="colourValue" class="sr" role="status" aria-live="polite"></p><p id="colourError" class="small error" role="alert"></p></div><button type="button" class="link appearance-reset" id="accentReset">Reset to Graphite and Ember</button></div>
+<div id="settingsAbout" role="tabpanel" aria-labelledby="settingsTabAbout" hidden><h2 class="sr">About</h2><div class="list">
+          <div class="item">
+            <span class="identity-tile" data-icon="refresh-cw" aria-hidden="true"></span>
+            <div class="grow">
+              <h3 class="row-title" id="installedVersion">Mora</h3>
+              <p class="sub update-state" id="updateState" role="status">Checking for updates&hellip;</p>
+            </div>
+            <button type="button" class="link" id="whatsNew">What's new</button>
+            <button type="button" class="link primary-link" id="installUpdate" disabled>Install</button>
+          </div>
+          <div class="item">
+            <span class="identity-tile" data-icon="book-open" aria-hidden="true"></span>
+            <div class="grow"><h3 class="row-title">Setup guide</h3></div>
+            <button type="button" class="external-link" id="settingsGuide" aria-label="Open the setup guide">Open</button>
+          </div>
+          <div class="item">
+            <span class="identity-tile" data-icon="file-text" aria-hidden="true"></span>
+            <div class="grow"><h3 class="row-title">Support report</h3><p class="sub sr" id="diagnosticMode"></p></div>
+            <button type="button" class="link" id="copySupportReport" aria-label="Copy support report" aria-describedby="diagnosticMode">Copy</button>
+          </div>
+          <div class="item donate">
+            <span class="identity-tile" data-icon="heart" aria-hidden="true"></span>
+            <div class="grow">
+              <h3 class="row-title">Donate</h3>
+              <p class="mono" id="donationAddress" translate="no" dir="ltr"></p>
+              <p class="sub">Solana (SOL) only.</p>
+            </div>
+            <button type="button" class="link" id="showDonationQr" aria-haspopup="dialog" disabled>QR code</button>
+            <button type="button" class="link" id="openDonationWallet" hidden>Open wallet</button>
+            <button type="button" class="link" id="copyDonation" aria-describedby="donationAddress" disabled>Copy</button>
+          </div>
+</div></div>
+        <p class="small error" id="panelLoadError" role="alert"></p>
+        <p class="small error" id="settingsError" role="alert"></p>
+      </section>
+    </main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<!-- A small panel beside the colour it changes; a click elsewhere or Esc closes it. -->
-<div class="popover" id="colourPopover" popover role="dialog" aria-labelledby="colourTitle"><h2 class="sr" id="colourTitle">Custom colour</h2>
-<div class="colour-area" id="colourArea" role="slider" tabindex="0" aria-label="Saturation and brightness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span class="colour-handle" id="colourHandle" aria-hidden="true"></span></div>
-<input id="colourHue" class="hue" type="range" min="0" max="359" value="0" aria-label="Accent colour">
-<label class="hex">Hex<input id="colourHex" maxlength="7" value="#5B5BD6" aria-label="Hex" spellcheck="false"></label>
-<p id="colourValue" class="sr" role="status" aria-live="polite"></p><p id="colourError" class="small error" role="alert"></p>
-</div>
+    <dialog class="account-dialog donate-dialog" id="donateDialog" aria-labelledby="donateTitle" aria-describedby="donateDialogAddress">
+      <form method="dialog">
+        <h2 id="donateTitle">Donate</h2>
+        <svg id="donationQrCode" role="img" aria-label="QR code for the Solana address"><rect width="100%" height="100%" rx="2" fill="#fff"/><path fill="#000"/></svg>
+        <div class="donate-dialog-address">
+          <p class="mono" id="donateDialogAddress" translate="no" dir="ltr"></p>
+          <p>Solana (SOL) only.</p>
+        </div>
+        <div class="actions"><button type="submit" class="btn primary" autofocus>Done</button></div>
+      </form>
+    </dialog>
+    <dialog class="account-dialog release-notes-dialog" id="releaseNotesDialog" aria-labelledby="releaseNotesTitle">
+      <form method="dialog">
+        <h2 id="releaseNotesTitle">What's new</h2>
+        <div class="release-notes-body" role="region" aria-label="Release notes" tabindex="0">
+          <p id="releaseNotesStatus" role="status"></p>
+          <ul class="release-notes" id="releaseNotesList"></ul>
+        </div>
+        <div class="actions">
+          <button type="button" class="link" id="retryReleaseNotes" hidden>Try again</button>
+          <button type="submit" class="btn primary" autofocus>Got it</button>
+        </div>
+      </form>
+    </dialog>
 
-<dialog class="pop" id="donateDialog" aria-labelledby="donateTitle" aria-describedby="donationAddress">
-<div class="pop-head"><div class="grow"><h2 class="pop-title" id="donateTitle">Donate</h2><p class="sub">Solana (SOL) only.</p></div></div>
-<div class="pop-body">
-<svg id="donationQrCode" role="img" aria-label="QR code for the Solana address"><rect width="100%" height="100%" rx="2" fill="#fff"/><path fill="#000"/></svg>
-<div class="list"><div class="item donate"><p class="mono grow" id="donationAddress" translate="no" dir="ltr"></p></div></div>
-</div>
-<div class="pop-foot"><button type="button" class="btn left" id="openDonationWallet" hidden>Open wallet</button><button type="button" class="btn" id="copyDonation" aria-describedby="donationAddress" disabled>Copy</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="releaseNotesDialog" aria-labelledby="releaseNotesTitle">
-<form method="dialog">
-<div class="pop-head"><h2 class="pop-title" id="releaseNotesTitle">What's new</h2></div>
-<div class="pop-body" role="region" aria-label="Release notes" tabindex="0">
-<p id="releaseNotesStatus" role="status"></p>
-<ul class="list release-notes" id="releaseNotesList"></ul>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn left" id="retryReleaseNotes" hidden>Try again</button>
-<button type="submit" class="btn" autofocus>Done</button>
-</div>
-</form>
-</dialog>
-
-<dialog class="pop ask" id="dockLinkDialog" aria-labelledby="dockLinkTitle" aria-describedby="dockLinkText">
-<div class="pop-head"><h2 class="pop-title" id="dockLinkTitle">Make a new link?</h2></div>
-<div class="pop-body"><p id="dockLinkText">Both docks in OBS stop until you add them again.</p><p class="small error" id="dockLinkError" role="alert"></p></div>
-<div class="pop-foot">
-<button type="button" class="btn" id="keepDockLink">Cancel</button
-><button type="button" class="btn danger" id="confirmDockLink">Make new link</button>
-</div>
-</dialog>
-
-<dialog class="pop ask" id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeDetail">
-<div class="pop-head"><h2 class="pop-title" id="removeTitle"></h2></div>
-<div class="pop-body"><p id="removeDetail"></p></div>
-<div class="pop-foot">
-<button type="button" class="btn" id="keepRemove">Cancel</button
-><button type="button" class="btn danger" id="confirmRemove">Remove</button>
-</div>
-</dialog>
-
-<dialog class="pop" id="lastStreamDialog" aria-labelledby="lastStreamDialogTitle">
-<div class="pop-head"><h2 class="pop-title" id="lastStreamDialogTitle">Last stream</h2></div>
-<div class="pop-body" id="lastStreamFacts"></div>
-<div class="pop-foot"><button type="button" class="btn left" id="dismissSummary" aria-label="Dismiss last stream summary">Dismiss</button><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="obsSettingsDialog" aria-labelledby="obsSettingsTitle">
-<div class="pop-head"><h2 class="pop-title" id="obsSettingsTitle">OBS settings</h2></div>
-<div class="pop-body"><ul class="checks" id="setupChecks" aria-labelledby="obsSettingsTitle"></ul></div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop" id="dataDialog" aria-labelledby="dataTitle">
-<div class="pop-head"><h2 class="pop-title" id="dataTitle">Your data</h2></div>
-<div class="pop-body"><div class="data"><button type="button" class="btn" id="backUpSettings">Back up settings</button><button type="button" class="btn" id="openRestore" aria-haspopup="dialog">Restore settings</button><button type="button" class="btn danger" id="openDeleteData" aria-haspopup="dialog" aria-describedby="dataHint">Delete all data</button></div>
-<p class="row-note" id="dataHint"></p>
-<p class="small error" id="dataError" role="alert"></p></div>
-<div class="pop-foot"><button type="button" class="btn" data-close>Done</button></div>
-</dialog>
-
-<dialog class="pop ask" id="reportDialog" aria-labelledby="reportTitle" aria-describedby="reportDetail">
-<div class="pop-head"><h2 class="pop-title" id="reportTitle">Report a problem</h2></div>
-<div class="pop-body" id="reportDetail">
-<p>Paste the support report into a new GitHub issue and say what happened.</p>
-<p>The report has your output names, servers and recent errors, but no stream keys. GitHub issues are public and need an account.</p>
-<p class="row-note" id="diagnosticMode"></p>
-<p class="small error" id="reportError" role="alert"></p>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn" data-close>Cancel</button>
-<button type="button" class="btn" id="copySupportReport">Copy report</button>
-<button type="button" class="btn primary" id="copyAndReport">Copy and open GitHub</button>
-</div>
-</dialog>
-
-<dialog class="pop ask" id="restoreDialog" aria-labelledby="restoreTitle" aria-describedby="restoreDetail">
-<div class="pop-head"><h2 class="pop-title" id="restoreTitle">Restore settings?</h2></div>
-<div class="pop-body" id="restoreDetail">
-<p>The backup replaces your settings, shortcuts, chats and chat filters, then Mora restarts.</p>
-<p>Outputs, stream keys and sign-ins aren't in a backup, so they stay as they are.</p>
-<p class="small" id="restoreState" role="status"></p>
-<p class="small error" id="restoreError" role="alert"></p>
-<input type="file" id="restoreFile" accept=".json,application/json" hidden>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn" data-close>Cancel</button>
-<button type="button" class="btn primary" id="chooseBackup">Choose backup</button>
-</div>
-</dialog>
-
-<dialog class="pop ask" id="deleteDataDialog" aria-labelledby="deleteDataTitle" aria-describedby="deleteDataDetail">
-<div class="pop-head"><h2 class="pop-title" id="deleteDataTitle">Delete all Mora data?</h2></div>
-<div class="pop-body" id="deleteDataDetail">
-<p>This is permanently deleted from this PC:</p>
-<ul class="lost-list"><li>Outputs and stream keys</li><li>Chats and sign-ins</li><li>Settings and shortcuts</li><li>Stream history and logs</li></ul>
-<p>Mora then closes. Its docks, its stream settings and the backup of your old ones stay in OBS.</p>
-<p class="small error" id="deleteDataError" role="alert"></p>
-</div>
-<div class="pop-foot">
-<button type="button" class="btn" data-close autofocus>Cancel</button>
-<button type="button" class="btn" id="deleteBackUp">Back up settings</button>
-<button type="button" class="btn danger" id="confirmDeleteData">Delete and close</button>
-</div>
-</dialog>
-
-<div
-class="umodal"
-id="updateModal"
-role="alertdialog"
-aria-modal="true"
-aria-labelledby="umTitle"
-hidden
-tabindex="-1"
-data-tauri-drag-region
->
-<div class="umcard">
-<h2 class="pop-title" id="umTitle">Updating Mora</h2>
-<p class="umsub" id="umSub">Installing and restarting…</p>
-</div>
-</div>
-
-<dialog id="restartDraftDialog" class="pop ask" aria-labelledby="restartDraftTitle" aria-describedby="restartDraftDetail">
-<form method="dialog">
-<div class="pop-head"><h2 class="pop-title" id="restartDraftTitle">Discard unsaved edits and restart Mora?</h2></div>
-<div class="pop-body" id="restartDraftDetail"><p>These aren't saved:</p><ul class="lost-list" id="restartDraftLost"></ul></div>
-<div class="pop-foot"><button value="cancel" class="btn" autofocus>Cancel</button>
-<button value="restart" class="btn danger">Discard and restart</button></div>
-</form>
-</dialog>
-
-<dialog class="pop ask" id="stopDialog" aria-labelledby="stopTitle" aria-describedby="stopDetail">
-<form method="dialog">
-<div class="pop-head"><h2 class="pop-title" id="stopTitle">Stop broadcasting?</h2></div>
-<div class="pop-body"><p id="stopDetail">Every output ends.</p>
-<p class="small error" id="stopError" role="alert"></p></div>
-<div class="pop-foot">
-<button type="submit" class="btn" value="keep" id="keepStream" autofocus>
-Keep broadcasting
-</button>
-<button type="button" class="btn danger" id="confirmStop">
-Stop broadcasting
-</button>
-</div>
-</form>
-</dialog>
-
-<dialog class="pop ask" id="closeDialog" aria-labelledby="closeTitle" aria-describedby="closeDetail">
-<form method="dialog">
-<div class="pop-head"><h2 class="pop-title" id="closeTitle">End broadcast and close Mora?</h2></div>
-<div class="pop-body"><p id="closeDetail">Your broadcast is still running.</p>
-<p class="small error" id="closeError" role="alert"></p></div>
-<div class="pop-foot">
-<button type="submit" class="btn" value="keep" id="closeCancel" hidden>Cancel</button>
-<button type="submit" class="btn" value="keep" id="keepStreaming" autofocus>
-Keep broadcasting
-</button>
-<button type="button" class="btn danger" id="confirmClose">
-End broadcast and close
-</button>
-<button type="button" class="btn primary" id="closeWhenDone" hidden>Close when finished</button>
-</div>
-</form>
-</dialog>
+    <div
+      class="umodal"
+      id="updateModal"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="umTitle"
+      hidden
+      tabindex="-1"
+      data-tauri-drag-region
+    >
+      <div class="umcard">
+        <span class="umicon" aria-hidden="true">&#8595;</span>
+        <div class="umtitle" id="umTitle">Updating Mora</div>
+        <div class="umsub" id="umSub">A new version is required.</div>
+        <div
+          class="umbar"
+          role="progressbar"
+          aria-label="Update download"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div class="umfill" id="umFill"></div>
+        </div>
+        <div class="umpct num" id="umPct">0%</div>
+      </div>
+    </div>
+    <dialog id="restartDraftDialog" class="account-dialog" aria-labelledby="restartDraftTitle" aria-describedby="restartDraftDetail">
+      <form method="dialog">
+        <h2 id="restartDraftTitle">Discard unsaved edits and restart Mora?</h2>
+        <div id="restartDraftDetail"><p>These aren't saved:</p><ul class="lost-list" id="restartDraftLost"></ul></div>
+        <div class="actions"><button value="cancel" class="link left" autofocus>Cancel</button>
+        <button value="restart" class="btn close-danger">Discard and restart</button></div>
+      </form>
+    </dialog>
+    <dialog
+      class="account-dialog"
+      id="stopDialog"
+      aria-labelledby="stopTitle"
+      aria-describedby="stopDetail"
+    >
+      <form method="dialog">
+        <h2 id="stopTitle">Stop broadcasting?</h2>
+        <p id="stopDetail">Every output ends.</p>
+        <p class="small error" id="stopError" role="alert"></p>
+        <div class="actions">
+          <button type="submit" class="btn primary" value="keep" id="keepStream" autofocus>
+            Keep broadcasting
+          </button>
+          <button type="button" class="btn close-danger" id="confirmStop">
+            Stop broadcasting
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog
+      class="account-dialog"
+      id="closeDialog"
+      aria-labelledby="closeTitle"
+      aria-describedby="closeDetail"
+    >
+      <form method="dialog">
+        <h2 id="closeTitle">End broadcast and close Mora?</h2>
+        <p id="closeDetail">Your broadcast is still running.</p>
+        <p class="small error" id="closeError" role="alert"></p>
+        <div class="actions">
+          <button type="submit" class="link left" value="keep" id="closeCancel" hidden>Cancel</button>
+          <button type="submit" class="btn primary" value="keep" id="keepStreaming" autofocus>
+            Keep broadcasting
+          </button>
+          <button type="button" class="btn primary" id="closeWhenDone" hidden>Close when finished</button>
+          <button type="button" class="btn close-danger" id="confirmClose">
+            End broadcast and close
+          </button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

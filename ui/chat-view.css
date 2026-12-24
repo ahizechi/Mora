@@ -149,7 +149,7 @@
 .chat-first { margin-left: .35em; opacity: .75; font-size: .88em; }
 .chat-pill.action .chat-body { font-style: italic; }
 .chat-gif.loaded { display: block; margin-top: .3em; }
-.chat-gif img { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
+.chat-gif img, .chat-gif canvas { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
 .chat-emote { display: inline-block; font-weight: 600; vertical-align: middle; }
 .chat-emote img { max-width: 2em; max-height: 2em; object-fit: contain; vertical-align: middle; }
 .chat-emote.zero { margin-left: -1.2em; position: relative; }

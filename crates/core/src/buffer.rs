@@ -231,27 +231,6 @@ impl RingBuffer {
         }
     }
 
-    /// [`seek_to_delay`](Self::seek_to_delay) that never moves back: reports `Unchanged` when
-    /// the cursor is already at or past that IDR. Lowering a delay rounds to an older IDR,
-    /// which can sit behind the cursor and would replay what already aired.
-    pub fn seek_forward_to_delay(&mut self, target_delay_ms: i64) -> SeekOutcome {
-        match self.idr_at_or_before(self.last_dts - target_delay_ms.max(0)) {
-            Some(kf) if kf.seq > self.read_seq => self.move_cursor_to(kf),
-            Some(_) => SeekOutcome::Unchanged {
-                delay_ms: self.current_delay_ms(),
-            },
-            None => SeekOutcome::NoKeyframe,
-        }
-    }
-
-    /// The delay the newest IDR at or before `head − target_delay_ms` would give, when that
-    /// IDR is at or ahead of the cursor.
-    pub fn forward_delay_ms(&self, target_delay_ms: i64) -> Option<i64> {
-        self.idr_at_or_before(self.last_dts - target_delay_ms.max(0))
-            .filter(|kf| kf.seq >= self.read_seq)
-            .map(|kf| self.last_dts - kf.dts)
-    }
-
     /// Remove delay (v1 hard-cut): move the read cursor forward to the newest IDR,
     /// dropping the buffered seconds between the old cursor and the live edge.
     ///
@@ -381,17 +360,12 @@ impl RingBuffer {
     /// returned; the caller must then skip the stale pre-IDR **video** between it and the
     /// IDR (the engine's splice floor). Returns `None` (cursor unchanged) when no earlier
     /// audio is buffered - the caller falls back to the first audio at/after the IDR.
-    /// Audio before `not_before` (the IDR's input epoch) never counts: it belongs to the
-    /// previous OBS publish, and aligning to it would keep the outage in the output.
-    pub fn snap_audio_before_cursor(&mut self, video_dts: i64, not_before: i64) -> Option<i64> {
+    pub fn snap_audio_before_cursor(&mut self, video_dts: i64) -> Option<i64> {
         let idr_idx = self.index_of(self.read_seq)?;
         const MAX_SNAP_SCAN: usize = 256;
         let window_start = idr_idx.saturating_sub(MAX_SNAP_SCAN);
         for i in (window_start..idr_idx).rev() {
             let p = &self.packets[i];
-            if p.dts < not_before {
-                break;
-            }
             if p.track == Track::Audio && p.dts <= video_dts {
                 self.read_seq = self.first_seq + i as u64;
                 return Some(p.dts);

@@ -12,7 +12,7 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-pub(crate) const ACCOUNT: &str = "obs-websocket-password-v1";
+const ACCOUNT: &str = "obs-websocket-password-v1";
 const MAX_MESSAGE: usize = 64 * 1024;
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -107,8 +107,16 @@ impl Control {
             return Ok(());
         }
         if let Some(path) = &self.path {
-            crate::files::write_json(path, &settings)
-                .map_err(|_| "Could not save OBS connection settings.")?;
+            std::fs::create_dir_all(path.parent().ok_or("Invalid app data location.")?)
+                .map_err(|_| "Could not create OBS connection settings folder.")?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(
+                &tmp,
+                serde_json::to_vec(&settings)
+                    .map_err(|_| "Could not encode OBS connection settings.")?,
+            )
+            .map_err(|_| "Could not save OBS connection settings.")?;
+            std::fs::rename(tmp, path).map_err(|_| "Could not replace OBS connection settings.")?;
         }
         self.view.settings = settings;
         Ok(())
@@ -620,6 +628,8 @@ mod tests {
         );
         server.await.unwrap();
     }
+    /// The Auto tab's scene reader against a real OBS: a portable copy under
+    /// `.tmp/stream-lab` whose obs-websocket config the lab wrote. Never an installed OBS.
     /// Aitum Vertical end to end: Mora's own setup requests point Aitum's first vertical stream
     /// at a fresh relay, the vertical canvas is streamed, and the relay forwards it to a vertical
     /// destination (an owned loopback ffmpeg receiver). Lab only: a portable OBS copy under

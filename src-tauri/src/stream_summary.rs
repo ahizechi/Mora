@@ -21,9 +21,6 @@ pub struct OutputSummary {
     /// Enabled during the broadcast but never reached the service.
     #[serde(default)]
     pub never_live: bool,
-    /// When it was off air, as start and end times into the stream, for the timeline.
-    #[serde(default)]
-    pub off_air: Vec<(u64, u64)>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StreamSummary {
@@ -38,10 +35,6 @@ pub struct StreamSummary {
     pub timing_resets: u64,
     pub modal_delay_ms: i64,
     pub max_delay_ms: i64,
-    /// Each delay and the time into the stream it was set, for the timeline. Empty in
-    /// summaries saved before it was recorded.
-    #[serde(default)]
-    pub delays: Vec<(u64, i64)>,
     pub chat: ChatSummary,
 }
 #[derive(Clone)]
@@ -53,9 +46,6 @@ pub struct OutputSample {
     pub dropped: u64,
     pub catch_up_skips: u64,
 }
-/// Marks kept for each timeline row. The totals beside it still count every one.
-const TIMELINE_MARKS: usize = 64;
-
 struct OutputAccum {
     summary: OutputSummary,
     enabled: bool,
@@ -87,7 +77,6 @@ struct Accumulator {
     delay_ms: i64,
     delay_changes: u64,
     max_delay_ms: i64,
-    delays: Vec<(u64, i64)>,
     forced_cuts: u64,
     last_forced_cuts: u64,
     timing_resets: u64,
@@ -118,22 +107,14 @@ impl Accumulator {
             delay_ms,
             delay_changes: 0,
             max_delay_ms: delay_ms,
-            delays: vec![(0, delay_ms)],
             forced_cuts,
             last_forced_cuts: forced_cuts,
             timing_resets: 0,
             last_timing_resets: timing_resets,
         }
     }
-    /// How far into the stream the last tick was.
-    fn position(&self) -> u64 {
-        self.elapsed_at_start_ms
-            .saturating_add(self.last_tick_ms - self.first_tick_ms)
-    }
     fn advance(&mut self, tick_ms: u64) {
         let elapsed = tick_ms.saturating_sub(self.last_tick_ms);
-        let from = self.position();
-        let to = from.saturating_add(elapsed);
         *self.delay_durations.entry(self.delay_ms).or_default() += elapsed;
         for output in self.outputs.values_mut() {
             if !output.enabled {
@@ -143,13 +124,6 @@ impl Accumulator {
                 output.summary.live_ms += elapsed;
             } else if output.started {
                 output.summary.off_air_ms += elapsed;
-                let marks = &mut output.summary.off_air;
-                let room = marks.len() < TIMELINE_MARKS;
-                match marks.last_mut() {
-                    Some(last) if last.1 == from => last.1 = to,
-                    _ if elapsed > 0 && room => marks.push((from, to)),
-                    _ => {}
-                }
             }
         }
         self.last_tick_ms = self.last_tick_ms.max(tick_ms);
@@ -166,9 +140,6 @@ impl Accumulator {
         if self.delay_ms != delay_ms {
             self.delay_changes += 1;
             self.delay_ms = delay_ms;
-            if self.delays.len() < TIMELINE_MARKS {
-                self.delays.push((self.position(), delay_ms));
-            }
         }
         self.max_delay_ms = self.max_delay_ms.max(delay_ms);
         self.forced_cuts += forced_cuts.saturating_sub(self.last_forced_cuts);
@@ -190,7 +161,6 @@ impl Accumulator {
                         queue_drops: 0,
                         catch_up_skips: 0,
                         never_live: false,
-                        off_air: Vec::new(),
                     },
                     enabled: false,
                     live: false,
@@ -202,7 +172,10 @@ impl Accumulator {
                     ever_live: false,
                 }
             });
-            let down = crate::health::output_down(&sample.state);
+            let down = matches!(
+                sample.state.as_str(),
+                "retrying" | "reconnecting" | "error" | "down"
+            );
             if down && !output.down {
                 output.summary.drops += 1;
             }
@@ -232,7 +205,9 @@ impl Accumulator {
         StreamSummary {
             started_at_ms: self.started_at_ms,
             ended_at_ms,
-            duration_ms: self.position(),
+            duration_ms: self
+                .elapsed_at_start_ms
+                .saturating_add(self.last_tick_ms - self.first_tick_ms),
             outputs: self
                 .order
                 .iter()
@@ -247,7 +222,6 @@ impl Accumulator {
             timing_resets: self.timing_resets,
             modal_delay_ms,
             max_delay_ms: self.max_delay_ms,
-            delays: self.delays,
             chat,
         }
     }
@@ -258,8 +232,6 @@ pub struct Manager {
     latest: Option<StreamSummary>,
     active: Option<Accumulator>,
     secret_history: Vec<String>,
-    /// A stream ended and the panel has not been told that its summary is ready.
-    finished: bool,
 }
 impl Manager {
     pub fn load(&mut self, path: PathBuf) {
@@ -338,16 +310,16 @@ impl Manager {
         self.secret_history.clear();
         let summary = active.finish(ended_at_ms, tick_ms, chat);
         self.latest = Some(summary.clone());
-        self.finished = true;
         if let Some(path) = &self.path {
-            crate::files::write_json(path, &summary)
-                .map_err(|_| "Could not save the last stream.")?;
+            let bytes =
+                serde_json::to_vec(&summary).map_err(|_| "Could not encode the last stream.")?;
+            std::fs::create_dir_all(path.parent().ok_or("Invalid app data location.")?)
+                .map_err(|_| "Could not create the summary folder.")?;
+            let temp = path.with_extension("json.tmp");
+            std::fs::write(&temp, bytes).map_err(|_| "Could not save the last stream.")?;
+            std::fs::rename(&temp, path).map_err(|_| "Could not replace the last stream.")?;
         }
         Ok(())
-    }
-    /// True once after each stream that ended.
-    pub fn take_finished(&mut self) -> bool {
-        std::mem::take(&mut self.finished)
     }
     pub fn dismiss(&mut self) -> Result<(), String> {
         if let Some(path) = &self.path {
@@ -391,12 +363,9 @@ mod tests {
             0,
         );
         manager.observe(600, 0, 0, 0, &[output("Twitch", "live", 0)], &[]);
-        assert!(!manager.take_finished());
         manager
             .finish(19_000, 1500, ChatSummary::default())
             .unwrap();
-        assert!(manager.take_finished(), "the panel hears of it once");
-        assert!(!manager.take_finished());
         let summary = manager.latest().unwrap();
         assert_eq!(summary.duration_ms, 1500);
         assert_eq!(summary.ended_at_ms, 19_000);
@@ -469,9 +438,6 @@ mod tests {
         let summary = manager.latest().unwrap();
         let twitch = &summary.outputs[0];
         let youtube = &summary.outputs[1];
-        assert!(twitch.off_air.is_empty());
-        assert_eq!(youtube.off_air, [(10_000, 20_000), (30_000, 35_000)]);
-        assert_eq!(summary.delays, [(0, 30_000), (20_000, 0), (30_000, 30_000)]);
         assert_eq!(
             (twitch.live_ms, twitch.off_air_ms, twitch.drops),
             (40_000, 0, 0)

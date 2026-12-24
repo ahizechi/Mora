@@ -104,7 +104,12 @@ fn write(path: &Path, saved: &[Option<String>; 4]) -> Result<(), String> {
         .zip(saved)
         .filter_map(|(source, value)| Some(((*source).to_owned(), Value::from(value.clone()?))))
         .collect();
-    crate::files::write_json(path, &Value::Object(map)).map_err(|e| e.to_string())
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, Value::Object(map).to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&temporary, path).map_err(|e| e.to_string())
 }
 
 // unit: storage write failures injected; Mora's backend runs only inside its Tauri window.
@@ -131,15 +136,16 @@ mod tests {
         let folder = std::env::temp_dir().join(streamshift_relay::gen_publish_token());
         std::fs::create_dir(&folder).unwrap();
         let path = folder.join("channels.json");
+        let temporary = path.with_extension("json.tmp");
         for desired in [Some("new_channel".to_owned()), None] {
             std::fs::write(&path, br#"{"twitch":"old_channel","kick":"keep_channel"}"#).unwrap();
             let original = std::fs::read(&path).unwrap();
             let mut channels = Channels::load(path.clone());
-            let busy = crate::files::hold(&path);
+            std::fs::create_dir(&temporary).unwrap();
             assert_eq!(channels.set(0, desired.clone()), Err(WRITE_ERROR));
             assert_eq!(std::fs::read(&path).unwrap(), original);
             assert_eq!(channels.saved()[0], desired);
-            drop(busy);
+            std::fs::remove_dir(&temporary).unwrap();
             channels.set(0, desired.clone()).unwrap();
             let reloaded = Channels::load(path.clone()).saved();
             assert_eq!(

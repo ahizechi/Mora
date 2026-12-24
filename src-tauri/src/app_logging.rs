@@ -25,8 +25,6 @@ pub(crate) struct RuntimeInfo {
     pub build_id: &'static str,
 }
 
-const PACKAGED: &str = "packaged-build";
-
 pub(crate) fn resolve_mode(
     debug_build: bool,
     path: &Path,
@@ -49,13 +47,8 @@ pub(crate) fn resolve_mode(
     } else if local {
         ("debug", "local-build")
     } else {
-        ("release", PACKAGED)
+        ("release", "packaged-build")
     }
-}
-
-/// An installed release build, the only kind that updates itself.
-pub(crate) fn is_packaged(debug_build: bool, path: &Path) -> bool {
-    resolve_mode(debug_build, path, None).1 == PACKAGED
 }
 
 pub(crate) fn runtime_info() -> &'static RuntimeInfo {
@@ -485,11 +478,6 @@ fn log_path() -> PathBuf {
         .join(crate::flavour::APP_NAME)
         .join("logs")
         .join("mora.log")
-}
-
-/// The folder Mora's logs are in; it holds nothing else.
-pub(crate) fn log_dir() -> Option<PathBuf> {
-    log_path().parent().map(Path::to_path_buf)
 }
 
 /// Keep the guard until app exit so accepted records drain before updater handoff.

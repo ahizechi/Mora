@@ -16,9 +16,9 @@ const TRAY_ID: &str = "main";
 pub const AUTOSTART_ARG: &str = "--autostart";
 const STATUS_ID: &str = "status";
 const DELAY_ACTIONS: [(&str, &str); 4] = [
-    ("add", "Apply 30 s"),
-    ("p60", "Apply 60 s"),
-    ("p120", "Apply 2 min"),
+    ("add", "Apply 30 s delay"),
+    ("p60", "Apply 60 s delay"),
+    ("p120", "Apply 2 min delay"),
     ("remove", "Back to live"),
 ];
 
@@ -38,14 +38,6 @@ pub struct Prefs {
     close_to_tray: bool,
     start_with_windows: bool,
     start_minimised: bool,
-}
-
-pub fn starts_with_windows() -> bool {
-    autostart::enabled()
-}
-
-pub fn start_with_windows(on: bool) -> Result<(), String> {
-    autostart::set(on)
 }
 
 fn prefs(state: &AppState) -> Prefs {
@@ -78,14 +70,7 @@ pub async fn set_window_preferences(
     if let Some(on) = start_with_windows {
         autostart::set(on)?;
     }
-    // The icon first: without one, a saved "Keep running" would hide a window for good.
-    if close_to_tray == Some(true) {
-        if let Err(error) = ensure_tray(&app) {
-            tracing::warn!(%error, "tray icon could not be added");
-            return Err("Mora could not add its icon to the notification area.".into());
-        }
-    }
-    let saved = if close_to_tray.is_some() || start_minimised.is_some() {
+    if close_to_tray.is_some() || start_minimised.is_some() {
         state
             .panel
             .lock()
@@ -97,19 +82,24 @@ pub async fn set_window_preferences(
                 if let Some(on) = start_minimised {
                     s.start_minimised = on;
                 }
-            })
-    } else {
-        Ok(())
-    };
-    // Off, or on but not saved: the icon follows the setting Mora kept.
-    if close_to_tray.is_some() && !self::close_to_tray(&app) {
-        app.remove_tray_by_id(TRAY_ID);
-        *app.state::<Runtime>()
-            .status
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+            })?;
     }
-    saved?;
+    match close_to_tray {
+        Some(true) => {
+            if let Err(error) = ensure_tray(&app) {
+                tracing::warn!(%error, "tray icon could not be added");
+                return Err("Mora could not add its icon to the notification area.".into());
+            }
+        }
+        Some(false) => {
+            app.remove_tray_by_id(TRAY_ID);
+            *app.state::<Runtime>()
+                .status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        None => {}
+    }
     Ok(prefs(&state))
 }
 
@@ -311,9 +301,6 @@ pub fn remember(window: &Window) {
 
 /// Save the last tracked position, once, when Mora hides or exits.
 pub fn save_position(app: &AppHandle) {
-    if crate::user_data::deleted() {
-        return;
-    }
     let Some(runtime) = app.try_state::<Runtime>() else {
         return;
     };

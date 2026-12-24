@@ -5,28 +5,32 @@
 <title>Mora delay</title>
 <!--
   The delay badge OBS shows on stream. Served from the loopback overlay server and
-  embedded in the binary, so it makes no external requests of any kind: Geist rides in as
-  a data: font. Everything here is read-only: the page can poll the delay and nothing else.
+  embedded in the binary, so it makes no external requests of any kind (OBS's CEF has no
+  Geist, hence the system fallback stack). Everything here is read-only: the page can
+  poll the delay and nothing else.
 
   Sized to sit flush in the top-left of the source box, so the OBS user can crop the
   browser source tight (260 x 44 is enough) and drag the badge wherever they want it.
-  Nothing paints outside the plate, so that crop never cuts a shadow.
 
   Everything here is judged over FOOTAGE, not over an editor background: this page is
   composited on top of whatever the streamer is doing, so every colour decision is about
-  holding up over a blown-out sky and a dark cave with the same plate. OBS's browser can be
-  an older Chromium, so colours are plain rgba rather than color-mix.
+  holding up over a blown-out sky and a dark cave with the same plate.
 -->
 <style>
-  @font-face {
-    font-family: Geist;
-    src: url("__GEIST_FONT__") format("woff2");
-    font-weight: 100 900;
-  }
   :root {
-    --live: #ff5b63;
-    --delay: #e8915a;
-    --off: #8b8d97;
+    --t1: #ECEBEE;
+    --t3: #8F8D98;
+    --live: #45D19A;
+    --iris: #8279E6;
+    /* The accent INK, not the fill: on a near-black plate the fill reads as a dark
+       blob, and this dot is a state signal that has to be visible at stream bitrate. */
+    --iris-2: #ADA6F2;
+    /* The overlay ships no font files, unlike the control panel: it is a read-only loopback
+       surface composited into OBS, and every extra route is surface for no visible gain at
+       stream bitrate. So these name what the machine is likely to already have rather than
+       anything Mora installs - in practice the system UI face draws this. */
+    --sans: system-ui, "Segoe UI", Roboto, -apple-system, sans-serif;
+    --mono: ui-monospace, "Cascadia Code", "Consolas", monospace;
     color-scheme: dark;
   }
 
@@ -40,14 +44,13 @@
   }
 
   body {
-    font-family: Geist, system-ui, "Segoe UI", sans-serif;
+    font-family: var(--sans);
     line-height: 1;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     user-select: none;
     overflow: hidden;
   }
-
-  [hidden] { display: none !important; }
 
   #badge {
     position: fixed;
@@ -56,123 +59,126 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    height: 42px;
-    padding: 0 15px 0 14px;
-    border-radius: 10px;
-    /* Near-opaque, so the plate looks the same over a bright sky and a dark game. The
-       faint state tint is what makes LIVE and DELAY readable from across the room before
-       the word is. */
-    background: rgba(15, 15, 18, .93);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
-    color: #fff;
-    white-space: nowrap;
+    height: 38px;
+    padding: 0 16px 0 13px;
+    border-radius: 999px;
+    /* A TRANSLUCENT scrim takes on the colour of whatever is behind it. At .62 over a
+       bright warm scene this composited to a muddy olive - the badge stopped looking like
+       a designed graphic and started looking like a rendering fault, and the quiet label
+       inside it dropped below readable. At .84 the footage contributes ~16% instead of
+       ~38%, so the plate stays the same near-black over a blown-out sky, a lit IRL scene
+       and a dark game, and the badge has ONE appearance instead of one per scene.
+       Geometry is unchanged on purpose: an existing 260x44 browser-source crop still
+       frames it exactly, so nobody's overlay moves when they update. */
+    background: rgba(9, 10, 13, .84);
+    border: 1px solid rgba(255, 255, 255, .16);
     opacity: 0;
-    transition: opacity .3s ease, background-color .3s ease;
+    transition: opacity .3s ease;
   }
   #badge.show { opacity: 1; }
-  #badge.live { background: rgba(40, 14, 17, .94); }
-  #badge.delayed { background: rgba(38, 24, 15, .94); }
-  #badge.off { background: rgba(15, 15, 18, .93); }
+
+  /* A delay change is the one thing on this badge worth noticing. The value swapping
+     silently reads as a misread; a brief lift says "that just changed" without animating
+     anything for the rest of the broadcast. Deliberately not a colour change - colour on
+     this badge means state, not recency. */
+  #badge.bump { animation: bump .45s ease-out; }
+  @keyframes bump {
+    0%   { background: rgba(30, 28, 48, .92); border-color: rgba(173, 166, 242, .55); }
+    100% { background: rgba(9, 10, 13, .84);  border-color: rgba(255, 255, 255, .16); }
+  }
 
   .dot {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     flex: none;
-    background: var(--c);
-    box-shadow: 0 0 0 3px var(--halo);
+    background: var(--live);
+    box-shadow: 0 0 0 3px rgba(69, 209, 154, .22);
+    animation: pulse 2.6s ease-in-out infinite;
   }
-  .live { --c: var(--live); --halo: rgba(255, 91, 99, .26); }
-  .delayed { --c: var(--delay); --halo: rgba(232, 145, 90, .24); }
-  .off { --c: transparent; --halo: transparent; }
-  .off .dot { box-shadow: inset 0 0 0 2px var(--off); }
+  /* One class on the parent drives every child - no per-element state juggling. */
+  .delayed .dot {
+    background: var(--iris-2);
+    box-shadow: 0 0 0 3px rgba(173, 166, 242, .24);
+    animation: none;
+  }
+  /* Mora is reachable but not relaying: honest signal while setting the source up. */
+  .off .dot {
+    background: var(--t3);
+    box-shadow: none;
+    animation: none;
+  }
 
-  .word {
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: .08em;
+  .lbl {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .13em;
     text-transform: uppercase;
-    color: var(--c);
+    /* --t3 is the panel's quiet ink, tuned for a solid dark card. Over a scrim with the
+       footage still showing through it, it was the first thing to become unreadable, so
+       this is its own lifted value rather than a shared token. 7.7:1 on the plate. */
+    color: #C6C4D0;
+    display: none;
   }
-  .off .word { color: var(--off); }
+  .delayed .lbl { display: inline; }
 
   .val {
-    /* The hero once there is a delay: a viewer glancing at the corner reads the number. */
+    font-family: var(--mono);
+    /* The hero. A viewer glancing at the corner is reading the number, not the word next
+       to it, so it carries the weight - 13:1 on the plate, pure white rather than the
+       panel's off-white because this is composited over video, not shown on a card. */
     font-size: 17px;
     font-weight: 600;
-    letter-spacing: -.01em;
+    letter-spacing: .01em;
+    color: #FFFFFF;
+    /* The seconds tick down in place - without this the badge would jitter. */
     font-variant-numeric: tabular-nums;
   }
-  .off .val { color: #c4c6cf; }
 
-  /* A delay change is the one thing on this badge worth noticing: a brief Ember ring and
-     the number settling in say "that just changed" without animating the rest of the
-     broadcast. */
-  #badge.bump { animation: bump .9s ease-out; }
-  #badge.bump .val { animation: settle .24s cubic-bezier(.22, 1, .36, 1); }
-  @keyframes bump {
-    0%   { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1), inset 0 0 0 2px rgba(232, 145, 90, .9); }
-    100% { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1), inset 0 0 0 2px rgba(232, 145, 90, 0); }
-  }
-  @keyframes settle { from { opacity: 0; transform: translateY(3px); } }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
   @media (prefers-reduced-motion: reduce) {
-    #badge.bump, #badge.bump .val { animation: none; }
-    #badge { transition: none; }
+    .dot { animation: none; }
+    #badge, #badge.bump { animation: none; transition: none; }
   }
 </style>
 </head>
 <body>
   <div id="badge" class="live" role="status" aria-live="polite">
     <span class="dot" aria-hidden="true"></span>
-    <span class="word" id="word">LIVE</span>
-    <span class="val" id="val" hidden></span>
+    <span class="lbl">Delay</span>
+    <span class="val" id="val">LIVE</span>
   </div>
 
 <script>__MORA_SURFACE_LOCALE__</script>
 <script>
 (function () {
   var badge = document.getElementById('badge');
-  var word = document.getElementById('word');
   var val = document.getElementById('val');
   var misses = 0;
 
-  // A steady delay wobbles by a few hundredths. Near a half second plain rounding would flip the
-  // number, and flash the badge, on every poll; the dock server applies the same margin.
-  var secs = null;
-  function steady(ms) {
-    if (secs === null || ms === 0 || Math.abs(ms - secs * 1000) >= 650) { secs = Math.round(ms / 1000); }
-    return secs;
-  }
-
-  // 45 s, then 1 min 30 s - never a bare number of seconds past a minute.
-  function fmt(s) {
-    if (s < 60) { return MoraSurface.t('{seconds} s', { seconds: MoraSurface.number(s) }); }
+  // 45s, then 1m 30s - never a bare number of seconds past a minute.
+  function fmt(ms) {
+    var s = Math.round(ms / 1000);
+    if (s < 60) { return MoraSurface.t('{seconds}s', { seconds: MoraSurface.number(s) }); }
     var m = Math.floor(s / 60), r = s % 60;
-    return MoraSurface.t(r ? '{minutes} min {seconds} s' : '{minutes} min', { minutes: MoraSurface.number(m), seconds: MoraSurface.number(r) });
+    return MoraSurface.t(r ? '{minutes}m {seconds}s' : '{minutes}m', { minutes: MoraSurface.number(m), seconds: MoraSurface.number(r) });
   }
 
   var shown = null;
 
   function paint(st) {
-    var delay = steady(st.delay_ms || 0), delayed = delay > 0;
-    // Never claim LIVE when the relay is not running - the hollow grey dot and an honest
-    // OFF match, instead of a grey dot next to the word LIVE.
-    var label = delayed ? MoraSurface.t('Delay') : MoraSurface.t(st.running ? 'LIVE' : 'OFF');
-    var time = delayed ? fmt(delay) : '';
-    var next = label + ' ' + time;
+    var delayed = Math.round((st.delay_ms || 0) / 1000) > 0;
+    // Never claim LIVE when the relay is not running - the dimmed .off dot and an honest
+    // OFF label match, instead of a grey dot next to the word LIVE.
+    var next = delayed ? fmt(st.delay_ms) : MoraSurface.t(st.running ? 'LIVE' : 'OFF');
     // Only on a REAL change, and never on the first paint - the badge appearing is already
     // its own event, and bumping it there would just look like a flicker on stream.
     var changed = shown !== null && next !== shown;
     shown = next;
 
-    // Toggled one by one, so a poll never cuts short the bump a change started.
-    badge.classList.toggle('off', !st.running);
-    badge.classList.toggle('delayed', delayed);
-    badge.classList.toggle('live', !delayed);
-    badge.classList.add('show');
-    word.textContent = label;
-    val.textContent = time;
-    val.hidden = !delayed;
+    badge.className = (st.running ? '' : 'off ') + (delayed ? 'delayed' : 'live') + ' show';
+    val.textContent = next;
 
     if (changed) {
       // Restart the animation even if one is already running: two quick delay changes must
@@ -185,7 +191,7 @@
 
   function tick() {
     // Same origin, and the token rides in our own query string.
-    fetch('/state' + location.search, { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+    fetch('/state' + location.search, { cache: 'no-store' })
       .then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
       .then(function (st) { misses = 0; paint(st); })
       .catch(function () {
@@ -193,12 +199,11 @@
         // over a live broadcast - but only after a few misses, so one dropped poll
         // cannot blink the badge mid-stream.
         if (++misses >= 4) { badge.classList.remove('show'); }
-      })
-      // After each answer, so a stalled Mora never collects a queue of requests.
-      .then(function () { setTimeout(tick, 700); });
+      });
   }
 
   tick();
+  setInterval(tick, 700);
 })();
 </script>
 </body>

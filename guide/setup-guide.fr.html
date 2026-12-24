@@ -9,465 +9,442 @@
 @font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: light;
-  --bg: #fafafa; --text: #151619; --muted: #62646e; --rule: #e3e3e8; --field: #efeff2; --ring: #b4b5bd;
-  --accent: #a8501c; --warn: #895000;
+  --bg: #fafafa; --surface: #ffffff; --text: #151619; --muted: #5d5f69; --field: #f0f0f3; --edge: #dcdde2;
+  --iris: #4b4bd0; --iris-soft: rgba(84, 84, 214, 0.08); --warn: #895000; --warn-soft: rgba(196, 128, 0, 0.09);
   --sans: Geist, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #141416; --text: #ededf0; --muted: #a0a2ad; --rule: #28282e; --field: #1e1e23; --ring: #4a4b53;
-    --accent: #e8915a; --warn: #f0b04a;
+    --bg: #0d0d0f; --surface: #141417; --text: #ededf0; --muted: #a3a5b0; --field: #1c1c21; --edge: #2c2d33;
+    --iris: #a9aaff; --iris-soft: rgba(130, 130, 250, 0.1); --warn: #f0b04a; --warn-soft: rgba(240, 176, 74, 0.09);
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0d0f; --surface: #141417; --text: #ededf0; --muted: #a3a5b0; --field: #1c1c21; --edge: #2c2d33;
+  --iris: #a9aaff; --iris-soft: rgba(130, 130, 250, 0.1); --warn: #f0b04a; --warn-soft: rgba(240, 176, 74, 0.09);
+}
 * { box-sizing: border-box; }
-html { scroll-padding-top: 28px; -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); -webkit-font-smoothing: antialiased; }
-a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
-b { font-weight: 600; }
-p, ul, ol, dl { margin: 0 0 16px; }
-code { white-space: nowrap; font: 14px var(--mono); background: var(--field); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
-code.path { white-space: normal; }
-kbd { font: 500 13px var(--mono); background: var(--field); border: 1px solid var(--rule); border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
-
-/* Top bar */
-.top { max-width: 1060px; margin: 0 auto; padding: 24px 32px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 32px; font-size: 14px; }
-.brand { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
-.brand span { color: var(--muted); font-weight: 400; margin-left: 6px; }
-.langs { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); }
-.langs a { color: var(--muted); text-decoration: none; }
-.langs a:hover { color: var(--text); }
-.langs [aria-current] { color: var(--text); font-weight: 500; }
-
-/* Page */
-.page { max-width: 1060px; margin: 0 auto; padding: 40px 32px 128px; display: grid; grid-template-columns: 200px minmax(0, 660px); gap: 88px; }
-main { min-width: 0; }
+html { scroll-padding-top: 32px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.7 var(--sans); -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 64px 32px 112px; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 64px; }
 
 /* Contents */
-.toc { position: sticky; top: 32px; align-self: start; font-size: 14px; line-height: 1.4; }
-.toc .group { font-size: 12.5px; font-weight: 500; color: var(--muted); margin: 0 0 8px; }
-.toc nav > div + div { margin-top: 28px; }
-.toc ol, .toc ul { list-style: none; margin: 0; padding: 0; }
-.toc li { margin: 0; }
-.toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--muted); text-decoration: none; }
-.toc a:hover { color: var(--text); }
-.toc a[aria-current] { color: var(--text); font-weight: 500; }
-.toc .n { min-width: 12px; font-variant-numeric: tabular-nums; }
+nav { position: sticky; top: 40px; align-self: start; font-size: 14px; }
+nav strong { display: block; font-size: 15px; margin-bottom: 16px; }
+nav ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: n; }
+nav li { counter-increment: n; margin: 0; }
+nav a { display: flex; gap: 10px; padding: 5px 0; color: var(--muted); text-decoration: none; }
+nav a::before { content: counter(n); min-width: 16px; font-variant-numeric: tabular-nums; opacity: 0.65; }
+nav a:hover { color: var(--text); }
+nav .optional-start { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--edge); }
 
-/* Opening */
-h1 { font-size: 36px; line-height: 1.15; font-weight: 600; letter-spacing: -0.025em; margin: 0 0 14px; }
-.lead { font-size: 18px; color: var(--muted); margin: 0 0 40px; max-width: 34em; }
-.needs-label { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
-.needs { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--rule); }
-.needs li { padding: 12px 0; border-bottom: 1px solid var(--rule); margin: 0; }
+/* Text */
+main { min-width: 0; max-width: 700px; }
+h1 { font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 16px; }
+.lead { font-size: 17px; color: var(--muted); margin: 0 0 40px; }
+section { margin-top: 88px; }
+h2 { display: flex; align-items: center; gap: 14px; font-size: 24px; line-height: 1.25; letter-spacing: -0.015em; margin: 0 0 12px; }
+h2 .num { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--iris-soft); color: var(--iris); font-size: 16px; }
+.intro { color: var(--muted); margin: 0 0 28px; }
+h3 { font-size: 17px; margin: 48px 0 14px; }
+p, ul, table { margin: 0 0 18px; }
+ul { padding-left: 22px; }
+ul > li { margin: 8px 0; }
+b { font-weight: 600; }
+a { color: var(--iris); text-underline-offset: 2px; }
+code { font: 14px var(--mono); background: var(--field); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+kbd { font: 13px var(--mono); background: var(--field); border: 1px solid var(--edge); border-bottom-width: 2px; padding: 1px 6px; border-radius: 5px; }
+.optional { font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--edge); border-radius: 99px; padding: 2px 10px; letter-spacing: 0; }
 
-/* Parts */
-.part { margin-top: 96px; padding-top: 20px; border-top: 1px solid var(--rule); }
-.part > h2 { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0.01em; margin: 0 0 6px; }
-.part > .part-lead { color: var(--muted); margin: 0; }
-.part > .part-lead + .topic, .part > h2 + .topic { margin-top: 48px; }
+/* Numbered steps */
+ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0 0 28px; display: grid; gap: 22px; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 46px; margin: 0; }
+ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--edge); color: var(--muted); font-size: 13px; font-weight: 600; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+ol.steps > li > p { margin: 6px 0 0; }
+ol.steps ol, ol.steps ul { margin: 10px 0 0; }
+ol.steps ol { padding-left: 22px; }
+ol.steps ol > li, ol.steps ul > li { margin: 6px 0; }
+.step-title { display: block; font-weight: 600; }
 
-/* Steps and topics */
-.topic { position: relative; margin-top: 80px; }
-.topic > h3 { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 10px; }
-.topic > .why { color: var(--muted); margin: 0 0 24px; }
-.ring { position: absolute; left: -50px; top: 1px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--ring); display: grid; place-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); letter-spacing: 0; }
-h4 { font-size: 16px; font-weight: 600; margin: 40px 0 12px; }
-h4.where { margin-top: 28px; }
+/* Notes and warnings */
+.callout { margin: 28px 0; padding: 16px 20px; border-radius: 12px; background: var(--field); font-size: 15px; }
+.callout.warn { background: var(--warn-soft); }
+.callout > :last-child { margin-bottom: 0; }
+.callout ul { margin: 0; }
+.callout li { margin: 6px 0; }
 
-/* Numbered actions */
-ol.do { list-style: none; counter-reset: do; padding: 0; margin: 0 0 20px; }
-ol.do > li { counter-increment: do; position: relative; padding-left: 30px; margin: 0 0 12px; }
-ol.do > li::before { content: counter(do); position: absolute; left: 0; top: 0; line-height: 26.4px; font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-ol.do ul { margin: 8px 0 0; padding-left: 18px; }
-ol.do ul li { margin: 4px 0; }
+/* How it fits together */
+.flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 12px; margin: 0 0 40px; }
+.flow-step { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 14px 16px; height: 100%; }
+.flow-step b { display: block; }
+.flow-step span { display: block; font-size: 14px; color: var(--muted); line-height: 1.5; margin-top: 2px; }
+.flow-step.mora { border-color: var(--iris); }
+.flow-arrow { color: var(--muted); font-size: 18px; }
 
-/* Label and value rows */
-dl.rows { display: grid; grid-template-columns: 172px 1fr; margin: 0 0 20px; border-top: 1px solid var(--rule); }
-dl.rows > dt, dl.rows > dd { margin: 0; padding: 11px 0; border-bottom: 1px solid var(--rule); }
-dl.rows > dt { color: var(--muted); padding-right: 20px; hyphens: auto; overflow-wrap: break-word; }
-dl.rows.set > dd { font-weight: 500; }
-dl.rows.set > dd span { font-weight: 400; color: var(--muted); }
-.aka { color: var(--muted); font-weight: 400; }
-.aka b { font-weight: 500; }
+/* Cards and tables */
+.card { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 20px 24px; margin: 0 0 24px; }
+.card h3 { margin: 0 0 12px; }
+.card ul { margin: 0; }
+.table { border: 1px solid var(--edge); border-radius: 12px; overflow-x: auto; margin: 0 0 28px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.6; margin: 0; }
+th, td { text-align: left; vertical-align: top; padding: 14px 18px; border-bottom: 1px solid var(--edge); }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; background: var(--field); }
+td:first-child { width: 40%; }
+.table.terms td:first-child { width: 150px; }
+.checklist { list-style: none; padding: 0; margin: 0; }
+.checklist li { position: relative; padding-left: 30px; margin: 10px 0; }
+.checklist li::before { content: "✓"; position: absolute; left: 4px; color: var(--iris); font-weight: 600; }
 
-/* Problems and fixes */
-dl.fixes { margin: 0 0 20px; border-top: 1px solid var(--rule); }
-dl.fixes > dt { font-weight: 600; padding-top: 14px; }
-dl.fixes > dd { margin: 2px 0 0; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
-
-/* Plain notes */
-.note { margin: 0 0 20px; }
-.note > b:first-child { margin-right: 4px; }
-.important > b:first-child { color: var(--warn); margin-right: 4px; }
-.small { font-size: 15px; color: var(--muted); }
-
-@media (max-width: 1000px) {
-  .page { display: block; padding-top: 24px; }
-  .toc { position: static; margin: 0 0 56px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
-  .toc nav { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 0 56px; }
-  .toc nav > div + div { margin-top: 0; }
-  .ring { position: static; display: inline-grid; vertical-align: 3px; margin-right: 12px; }
+@media (max-width: 860px) {
+  .wrap { display: block; padding: 40px 20px 80px; }
+  nav { position: static; margin-bottom: 40px; padding-bottom: 24px; border-bottom: 1px solid var(--edge); }
+  nav strong { display: none; }
+  nav ol { grid-template-columns: 1fr 1fr; column-gap: 24px; }
+  nav .optional-start { margin-top: 0; padding-top: 5px; border-top: 0; }
+  h1 { font-size: 29px; }
+  section { margin-top: 72px; }
 }
-@media (max-width: 640px) {
-  .top, .page { padding-left: 20px; padding-right: 20px; }
-  .toc nav { grid-template-columns: 1fr; gap: 24px; }
-  h1 { font-size: 30px; }
-  .topic > h3 { font-size: 21px; }
-  dl.rows { grid-template-columns: 1fr; }
-  dl.rows > dt { border-bottom: 0; padding-bottom: 0; }
-  dl.rows > dd { padding-top: 2px; }
+@media (max-width: 600px) {
+  .flow { grid-template-columns: 1fr; }
+  .flow-arrow { transform: rotate(90deg); justify-self: center; line-height: 1; }
+  td:first-child { width: auto; }
 }
-@media print {
-  .toc, .langs { display: none; }
-  .page { display: block; }
-  .topic { break-inside: avoid-page; }
-  h3, h4 { break-after: avoid; }
-  .ring { position: static; display: inline-grid; margin-right: 12px; }
-}
+.wrap[hidden] { display: none; }
+nav p { display: grid; gap: 2px; margin: 0 0 20px; }
+nav p a::before { content: none; }
+@media print { nav { display: none; } .wrap { display: block; } section { break-inside: avoid-page; } h2 { break-after: avoid; } }
 </style>
-</head>
 <body>
-<header class="top">
-  <div class="brand">Mora<span>Guide de configuration</span></div>
-  <nav class="langs" aria-label="Langue">
-    <a href="setup-guide.html" lang="en" hreflang="en" translate="no">English</a>
-    <a href="setup-guide.es.html" lang="es" hreflang="es" translate="no">Español</a>
-    <span aria-current="true">Français</span>
-    <a href="setup-guide.de.html" lang="de" hreflang="de" translate="no">Deutsch</a>
-  </nav>
-</header>
-
-<div class="page">
-<aside class="toc">
-  <nav aria-label="Sommaire">
-    <div>
-      <p class="group">Pour commencer</p>
-      <ol>
-        <li><a href="#install"><span class="n">1</span>Installer Mora</a></li>
-        <li><a href="#obs"><span class="n">2</span>Connecter OBS</a></li>
-        <li><a href="#outputs"><span class="n">3</span>Ajouter vos plateformes</a></li>
-        <li><a href="#delay"><span class="n">4</span>Passer en direct</a></li>
-      </ol>
-    </div>
-    <div>
-      <p class="group">En plus</p>
-      <ul>
-        <li><a href="#vertical">Vidéo verticale</a></li>
-        <li><a href="#tiktok">TikTok</a></li>
-        <li><a href="#chat">Chat</a></li>
-        <li><a href="#overlays">Dock de chat et overlays</a></li>
-        <li><a href="#settings">Raccourcis et paramètres</a></li>
-      </ul>
-    </div>
-    <div>
-      <p class="group">Aide</p>
-      <ul>
-        <li><a href="#help">Un problème ?</a></li>
-        <li><a href="#words">Lexique</a></li>
-      </ul>
-    </div>
-  </nav>
-</aside>
-
+<div class="wrap" id="fr" lang="fr">
+<nav aria-label="Sections">
+  <strong>Configurer Mora</strong>
+  <p><a href="setup-guide.html" lang="en" hreflang="en" translate="no">English</a><a href="setup-guide.es.html" lang="es" hreflang="es" translate="no">Español</a><a href="setup-guide.de.html" lang="de" hreflang="de" translate="no">Deutsch</a><a href="setup-guide.pt-BR.html" lang="pt-BR" hreflang="pt-BR" translate="no">Português (Brasil)</a></p>
+  <ol>
+    <li><a href="#obs">Connecter OBS</a></li>
+    <li><a href="#outputs">Ajouter vos plateformes</a></li>
+    <li><a href="#delay">Diffuser avec un délai</a></li>
+    <li class="optional-start"><a href="#vertical">Vidéo verticale</a></li>
+    <li><a href="#tiktok">TikTok</a></li>
+    <li><a href="#chat">Chat</a></li>
+    <li><a href="#overlays">Superpositions et dock de chat</a></li>
+    <li><a href="#settings">Raccourcis et alertes</a></li>
+    <li><a href="#help">État et assistance</a></li>
+    <li><a href="#words">Les mots de ce guide</a></li>
+  </ol>
+</nav>
 <main>
 <h1>Configurer Mora</h1>
-<p class="lead">Quatre étapes suffisent pour diffuser avec un délai, et vous ne les faites qu’une fois. OBS envoie votre flux à Mora, Mora le retient aussi longtemps que vous le souhaitez, puis l’envoie à vos plateformes.</p>
+<p class="lead">Les sections 1 à 3 suffisent pour diffuser avec un délai. Vous ne les faites qu’une fois. Tout le reste est facultatif. Si un mot ne vous dit rien, consultez <a href="#words">Les mots de ce guide</a>.</p>
 
-<p class="needs-label" id="needs">Il vous faut</p>
-<ul class="needs" aria-labelledby="needs">
-  <li>Windows 10 ou 11, 64 bits</li>
-  <li>OBS Studio ou Streamlabs Desktop</li>
-  <li>Une clé de stream pour chaque plateforme où vous diffusez</li>
-  <li>Assez de débit montant pour une copie complète de votre flux par plateforme. Deux plateformes à 8 000 kbit/s demandent environ 17 Mbit/s.</li>
-</ul>
-
-<section class="part" aria-labelledby="part-live">
-<h2 id="part-live">Pour commencer</h2>
-
-<section class="topic" id="install">
-<h3><span class="ring" aria-hidden="true">1</span>Installer Mora</h3>
-<p class="why">Passez cette étape si Mora est déjà ouvert.</p>
-<ol class="do">
-  <li>Téléchargez la dernière version depuis la <a href="https://github.com/ahizechi/Mora/releases/latest">page de téléchargement de Mora</a>. C’est le fichier qui se termine par <code>x64-setup.exe</code>.</li>
-  <li>Ouvrez-le. Si Windows affiche <b>Windows a protégé votre ordinateur</b>, cliquez sur <b>Informations complémentaires</b>, puis sur <b>Exécuter quand même</b>. Windows affiche ce message pour les applications de petits développeurs qui n’ont pas payé de certificat de signature.</li>
-  <li>Si c’est <b>Smart App Control</b> qui le bloque, Windows ne peut pas autoriser une seule application. Mora ne s’installe que si Smart App Control est désactivé dans Sécurité Windows, ce qui le désactive pour toutes les applications.</li>
-  <li>Suivez l’installation, puis ouvrez Mora. Il se met à jour tout seul, et jamais pendant que vous êtes en direct.</li>
-</ol>
-</section>
-
-<section class="topic" id="obs">
-<h3><span class="ring" aria-hidden="true">2</span>Connecter OBS à Mora</h3>
-<p class="why">OBS envoie votre flux à Mora au lieu de l’envoyer directement à Twitch ou YouTube. L’onglet <b>Configuration</b> de Mora reprend ces étapes, avec des boutons <b>Copier</b>.</p>
-
-<h4 class="where">Dans OBS Studio</h4>
-<ol class="do">
-  <li>Dans Mora, ouvrez <b>Configuration</b> et cliquez sur <b>Configurer</b> à côté de <b>Connecter OBS à Mora</b>. Choisissez <b>OBS</b>.</li>
-  <li>Dans OBS, ouvrez <b>Paramètres → Stream (flux)</b> et réglez <b>Service</b> sur <b>Personnalisé…</b></li>
-  <li>Dans Mora, cliquez sur <b>Copier</b> à côté de <b>Serveur</b>, puis collez-le dans le champ <b>Serveur</b> d’OBS.</li>
-  <li>Dans Mora, cliquez sur <b>Copier</b> à côté de <b>Clé de stream</b>, puis collez-la dans le champ <b>Clé de stream</b> d’OBS.</li>
-  <li>Cliquez sur <b>Appliquer</b> dans OBS.</li>
-</ol>
-<p>Si OBS est fermé, Mora peut faire le reste : dans la même fenêtre, cliquez sur <b>Configurer</b> à côté de <b>Configurer OBS pour moi</b>. Mora garde une copie des réglages OBS qu’il remplace.</p>
-
-<h4 class="where">Dans Streamlabs Desktop</h4>
-<ol class="do">
-  <li>Dans Mora, ouvrez <b>Configuration</b> et cliquez sur <b>Configurer</b> à côté de <b>Connecter OBS à Mora</b>. Choisissez <b>Streamlabs</b>.</li>
-  <li>Dans Streamlabs, ouvrez <b>Paramètres → Stream</b> et choisissez l’option de serveur personnalisé <span class="aka">(dans Streamlabs : <b>Stream vers une acquisition personnalisée</b>)</span>.</li>
-  <li>Collez le serveur de Mora dans <b>URL</b> et sa clé de stream dans <b>Clé de stream</b>.</li>
-</ol>
-
-<p class="note important"><b>Important</b> OBS reçoit la clé de Mora, jamais votre clé Twitch, YouTube, TikTok ou Kick. Celles-ci vont dans Mora, à l’étape 3.</p>
-
-<h4>Vérifiez ces paramètres d’OBS</h4>
-<p>Ouvrez <b>Paramètres → Sortie</b> et réglez le <b>Mode de Sortie</b> sur <b>Avancé</b>. Dans l’onglet <b>Streaming</b>, réglez :</p>
-<dl class="rows set">
-  <dt>Encodeur vidéo</dt><dd>N’importe lequel avec H.264 dans son nom <span>(par exemple x264 ou NVIDIA NVENC H.264)</span></dd>
-  <dt>Contrôle du débit</dt><dd>CBR</dd>
-  <dt>Débit</dt><dd>8000 Kbps ou moins</dd>
-  <dt>Intervalle d’images clés</dt><dd>2 s</dd>
-</dl>
-<p>Ouvrez ensuite <b>Paramètres → Audio</b> et réglez :</p>
-<dl class="rows set">
-  <dt>Fréquence d’échantillonnage</dt><dd>48 kHz</dd>
-  <dt>Canaux</dt><dd>Stéréo</dd>
-</dl>
-<p>Si OBS propose <b>Enhanced Broadcasting</b> ou <b>Vidéo multipiste</b>, désactivez-la. Mora a besoin d’une seule piste vidéo et d’une seule piste audio.</p>
-
-<h4>Si la connexion échoue</h4>
-<dl class="fixes">
-  <dt>OBS indique que la clé n’est pas valide ou n’arrive pas à se connecter</dt>
-  <dd>Vérifiez que Mora est ouvert. Dans <b>Configuration</b>, copiez de nouveau la clé de stream et collez-la dans OBS.</dd>
-  <dt>Mora vous demande de désactiver Enhanced Broadcasting ou la vidéo multipiste</dt>
-  <dd>Désactivez-la dans OBS, puis relancez le stream.</dd>
-  <dt>L’onglet Configuration affiche des images clés toutes les 4 s ou plus</dt>
-  <dd>Réglez l’<b>Intervalle d’images clés</b> sur 2 s. Avec des intervalles plus longs, un nouveau délai met plus de temps à s’appliquer, et au-delà de 10 s, Twitch retire la qualité Source.</dd>
-  <dt>Mora signale que votre flux dépasse 8,5 Mbit/s</dt>
-  <dd>Baissez le débit d’OBS à 8000 Kbps ou moins. Twitch n’accepte pas davantage.</dd>
-  <dt>Mora refuse l’audio</dt>
-  <dd>Dans <b>Paramètres → Audio</b>, réglez la <b>Fréquence d’échantillonnage</b> sur 48 kHz et les <b>Canaux</b> sur Stéréo, puis relancez le stream.</dd>
-</dl>
-</section>
-
-<section class="topic" id="outputs">
-<h3><span class="ring" aria-hidden="true">3</span>Ajouter vos plateformes</h3>
-<p class="why">Chaque plateforme où vous diffusez est une sortie. Vous pouvez en ajouter jusqu’à huit, et chacune reçoit sa propre copie de votre flux.</p>
-<ol class="do">
-  <li>Dans Mora, ouvrez <b>Sorties</b>, cliquez sur <b>Ajouter une sortie</b> et choisissez votre plateforme.</li>
-  <li>Collez la clé de stream de la plateforme. Voici où la trouver :
-    <dl class="rows">
-      <dt>Twitch</dt><dd>Tableau de bord des créateurs → Paramètres → Stream → Clé de stream principale. Dans Mora, laissez le <b>Serveur</b> sur <b>Le plus proche (automatique)</b>.</dd>
-      <dt>YouTube</dt><dd>YouTube Studio → Créer → Passer au direct, puis copiez la clé de flux.</dd>
-      <dt>Kick</dt><dd>Creator Dashboard → Channel → Stream URL and Key. Copiez les deux.</dd>
-      <dt>TikTok</dt><dd>Voir <a href="#tiktok">TikTok</a>.</dd>
-      <dt>Autre plateforme</dt><dd>Collez l’adresse du serveur et la clé que votre plateforme vous donne. Si elle propose une adresse qui commence par <code>rtmps://</code>, utilisez-la : elle est chiffrée.</dd>
-    </dl>
-  </li>
-  <li>Réglez <b>Vidéo</b> sur <b>Horizontal</b> pour un flux classique en 16:9, ou sur <b>Vertical</b> pour un format téléphone (voir <a href="#vertical">Vidéo verticale</a>).</li>
-  <li>Cliquez sur <b>Enregistrer</b>.</li>
-</ol>
-<p>Mora conserve vos clés en sécurité dans Windows et ne les affiche plus jamais. Pour en changer une, cliquez sur <b>Modifier</b> et collez la nouvelle.</p>
-<p>Chaque sortie a son propre interrupteur. En direct, vous pouvez activer, désactiver, modifier ou supprimer des sorties sans interrompre les autres.</p>
-</section>
-
-<section class="topic" id="delay">
-<h3><span class="ring" aria-hidden="true">4</span>Passer en direct</h3>
-<p class="why">Le délai se règle dans Mora : vous pouvez le changer à tout moment sans relancer votre stream.</p>
-<ol class="do">
-  <li>Dans l’onglet <b>En direct</b> de Mora, choisissez un délai : <b>En direct</b> (aucun), <b>10 s</b>, <b>30 s</b>, <b>60 s</b> ou <b>2 min</b>. <b>−</b> et <b>+</b> le modifient par pas de 2 secondes.</li>
-  <li>Lancez le stream dans OBS comme d’habitude. Avec un délai, les spectateurs ne voient rien tant que Mora n’a pas enregistré cette durée, et la barre du haut affiche un compte à rebours, par exemple <b>Démarrage dans 22 s</b>.</li>
-  <li>Changez le délai quand vous voulez.</li>
-  <li>Arrêtez le stream dans OBS comme d’habitude. Mora continue d’envoyer jusqu’à ce que les spectateurs aient vu la fin (<b>Fin dans 28 s</b>), pour que votre au revoir ne soit pas coupé. <b>Terminer maintenant</b> coupe ce qui reste. Si vous relancez le stream dans OBS avant la fin, il continue.</li>
-</ol>
-
-<h4>Ce que voient les spectateurs quand vous changez le délai</h4>
-<dl class="rows">
-  <dt>Plus de délai</dt><dd>Les dernières secondes repassent.</dd>
-  <dt>Moins de délai</dt><dd>Ils sautent en avant et manquent ces secondes.</dd>
-  <dt>Annuler</dt><dd>Le délai revient à sa valeur précédente.</dd>
-</dl>
-<p>Avec un délai, le chat réagit à ce qui s’est passé un peu plus tôt.</p>
-<p class="small"><b>Arrêter</b>, dans la barre du haut de Mora, met fin à la diffusion de la même façon, après confirmation. Mora reste ensuite arrêté jusqu’à ce que vous cliquiez sur <b>Démarrer Mora</b> ou activiez une sortie : arrêtez donc aussi le stream dans OBS.</p>
-<p class="small">Le délai maximal est de 2 minutes. Pour choisir 1 ou 3 minutes, ouvrez <b>Paramètres → Délai maximal</b> quand vous ne diffusez pas.</p>
-</section>
-</section>
-
-<section class="part" aria-labelledby="part-extras">
-<h2 id="part-extras">En plus</h2>
-<p class="part-lead">Tout est facultatif. Configurez seulement ce dont vous avez besoin.</p>
-
-<section class="topic" id="vertical">
-<h3>Vidéo verticale</h3>
-<p class="why">Diffusez une vidéo au format téléphone pour TikTok, Shorts et Reels en même temps que votre flux habituel. OBS la crée avec le plugin gratuit Aitum Vertical, Mora l’envoie, et un seul délai s’applique aux deux. <b>Configuration → Vidéo verticale</b> vérifie chaque étape pour vous.</p>
-<ol class="do">
-  <li>Dans <b>Sorties</b>, ajoutez ou modifiez une sortie et réglez sa <b>Vidéo</b> sur <b>Vertical</b>.</li>
-  <li>Cliquez sur <b>Télécharger Aitum Vertical</b> pour ouvrir la page de téléchargement d’Aitum. Fermez OBS, lancez l’installation, puis rouvrez OBS. Aitum Vertical demande OBS 31.1 ou plus récent.</li>
-  <li>Autorisez Mora à se connecter à OBS :
-    <ul>
-      <li>Dans OBS, ouvrez <b>Outils → Paramètres du serveur WebSocket</b>. Cochez <b>Activer le serveur WebSocket</b> et notez le port (souvent 4455) et le mot de passe.</li>
-      <li>Dans Mora, ouvrez <b>Configuration</b>. Cliquez sur <b>Configurer</b> à côté de <b>Vidéo verticale</b>. Sur la ligne <b>Connexion à OBS</b>, cliquez sur <b>Connecter</b> et saisissez le port et le mot de passe.</li>
-    </ul>
-  </li>
-  <li>Ajoutez vos sources au canevas vertical d’Aitum. Pour afficher toute votre scène habituelle, ajoutez-la comme source de scène et adaptez-la au canevas.</li>
-  <li>Dans OBS, ouvrez <b>Vertical Settings → Streaming</b>. Ajoutez une sortie, activez-la et faites-la démarrer et s’arrêter avec le stream principal. Réglez son débit sur 8000 Kbps ou moins.</li>
-  <li>Dans Mora, sur la ligne <b>Le flux vertical arrive dans Mora</b>, cliquez sur <b>Copier le serveur</b> et <b>Copier la clé</b>. Collez les deux dans cette sortie Aitum et enregistrez.</li>
-  <li>Cliquez sur <b>Vérifier à nouveau</b>. Quand vous lancez le stream dans OBS, la ligne affiche <b>Signal reçu</b>.</li>
-</ol>
-<p class="small">Chaque vidéo change de délai sur ses propres images clés : juste après un changement, les deux peuvent avoir jusqu’à environ 2 secondes d’écart. Si une vidéo s’arrête, seules les sorties qui l’utilisent attendent.</p>
-
-<h4>Si ça ne fonctionne pas</h4>
-<dl class="fixes">
-  <dt>Mora vous demande d’installer Aitum Vertical avec OBS fermé</dt>
-  <dd>OBS n’a pas chargé le plugin. Fermez OBS, installez-le, rouvrez OBS et réessayez.</dd>
-  <dt>Mora indique qu’Aitum Vertical demande OBS 31.1 ou plus récent</dt>
-  <dd>Mettez OBS à jour, puis réinstallez Aitum Vertical avec OBS fermé.</dd>
-  <dt>OBS apparaît comme non connecté ou a refusé le mot de passe</dt>
-  <dd>Vérifiez qu’OBS est ouvert et que son serveur WebSocket est activé. Copiez de nouveau le mot de passe depuis <b>Paramètres du serveur WebSocket</b>, puis cliquez sur <b>Connecter</b>.</dd>
-  <dt>La ligne affiche toujours « En attente du flux vertical »</dt>
-  <dd>Vérifiez que la sortie Aitum est activée et démarre avec le stream principal. Comparez son serveur et sa clé avec ceux de Mora, puis lancez le stream dans OBS.</dd>
-  <dt>L’image verticale est noire</dt>
-  <dd>Ajoutez votre scène ou vos sources au canevas vertical. Installer Aitum ne copie pas votre scène habituelle.</dd>
-</dl>
-</section>
-
-<section class="topic" id="tiktok">
-<h3>TikTok</h3>
-<p class="why">TikTok décide quels comptes peuvent diffuser depuis un PC. Utilisez la méthode dont dispose votre compte.</p>
-
-<h4 class="where">Avec Streamlabs</h4>
-<p>Aucune clé à copier. Mora démarre votre LIVE TikTok quand votre flux retardé commence, et le termine une fois que les spectateurs ont vu les dernières secondes.</p>
-<ol class="do">
-  <li>Dans Streamlabs Desktop, connectez-vous et reliez TikTok. Si vous voyez <b>Demande l’autorisation pour TikTok Live</b>, faites la demande et attendez que TikTok l’accepte.</li>
-  <li>Dans Mora, allez dans <b>Sorties → Ajouter une sortie → TikTok → Streamlabs</b> et cliquez sur <b>Connecter</b>. Connectez-vous à Streamlabs dans votre navigateur, puis revenez dans Mora.</li>
-  <li>Saisissez un <b>Titre</b>, choisissez le <b>Public</b> et indiquez le <b>Jeu</b> : tapez son nom, cliquez sur <b>Rechercher</b> et sélectionnez-le. Si vous ne jouez à rien, laissez <b>Autre</b>.</li>
-  <li>Cliquez sur <b>Enregistrer</b>, puis passez en direct dans OBS comme d’habitude.</li>
-</ol>
-<p class="note important"><b>À savoir</b> Streamlabs n’a pas autorisé Mora à utiliser sa connexion : cette méthode peut cesser de fonctionner sans préavis. Lancer le stream dans OBS vous met en direct sur toutes les sorties activées.</p>
-
-<h4 class="where">Avec une clé de stream</h4>
-<p>Seulement si TikTok fournit à votre compte une URL de serveur et une clé de stream.</p>
-<ol class="do">
-  <li>Sur le site de TikTok, ouvrez LIVE Producer, préparez un LIVE et copiez l’URL du serveur et la clé de stream.</li>
-  <li>Dans Mora, allez dans <b>Sorties → Ajouter une sortie → TikTok → Clé de stream</b>, collez les deux et cliquez sur <b>Enregistrer</b>.</li>
-  <li>TikTok crée une nouvelle clé pour chaque LIVE. Avant chaque stream, cliquez sur <b>Nouvelle clé</b> sur la sortie TikTok et collez les nouvelles.</li>
-</ol>
-<p class="small">Dans les deux cas, <b>LIVE Center</b> sur la sortie TikTok ouvre TikTok LIVE Center dans votre navigateur.</p>
-
-<h4>Si ça ne fonctionne pas</h4>
-<dl class="fixes">
-  <dt>Mora vous demande de reconnecter Streamlabs</dt>
-  <dd>Cliquez sur <b>Reconnecter</b> sur la sortie TikTok.</dd>
-  <dt>Mora indique que l’accès au LIVE n’est pas activé pour ce compte</dt>
-  <dd>Cliquez sur <b>Demander l’accès</b>. Une fois l’accès accordé par TikTok, cliquez sur <b>Vérifier à nouveau</b>. La vérification ne lance jamais de diffusion.</dd>
-  <dt>Mora vous demande de vérifier TikTok LIVE Monitor</dt>
-  <dd>Arrêtez le stream et laissez le délai se terminer. Terminez tout LIVE encore ouvert dans TikTok LIVE Monitor, puis cliquez sur <b>J’ai terminé le LIVE dans LIVE Monitor</b>.</dd>
-  <dt>La sortie TikTok affiche « Corriger la clé »</dt>
-  <dd>TikTok a refusé une ancienne clé. Collez la nouvelle URL du serveur et la nouvelle clé. Vos autres sorties continuent.</dd>
-</dl>
-</section>
-
-<section class="topic" id="chat">
-<h3>Chat</h3>
-<p class="why">Lisez au même endroit les chats de Twitch, YouTube, TikTok et Kick, dans Mora, dans OBS ou sur votre stream.</p>
-<ol class="do">
-  <li>Dans Mora, ouvrez <b>Chat</b>, cliquez sur <b>Ajouter un chat</b> et choisissez la plateforme.</li>
-  <li>Saisissez le nom ou le lien de votre chaîne.
-    <ul>
-      <li><b>YouTube :</b> choisissez <b>Clé API</b> (fiable ; demande une clé YouTube Data API de Google) ou <b>Sans clé (expérimental)</b> (peut cesser de fonctionner quand YouTube modifie son site).</li>
-      <li><b>TikTok :</b> le chat TikTok passe par Euler Stream, un service distinct. Cliquez sur <b>Obtenir une clé Euler Stream</b> et collez la clé une seule fois.</li>
-    </ul>
-  </li>
-  <li>Cliquez sur <b>Ajouter le chat</b>.</li>
-</ol>
-<p>Chaque chat a un interrupteur et un bouton <b>Modifier</b>. Si vous désactivez un chat, ses réglages sont conservés. Dans <b>Messages</b>, vous pouvez masquer des utilisateurs et mettre des mots en évidence.</p>
-<p class="small">La connexion à Twitch est facultative. Elle sert seulement à afficher les badges de votre chaîne.</p>
-</section>
-
-<section class="topic" id="overlays">
-<h3>Dock de chat et overlays</h3>
-<p class="why">Le dock de chat est un panneau de chat privé dans OBS. Les overlays apparaissent sur votre stream, à la vue des spectateurs.</p>
-
-<h4 class="where">Docks de chat et de spectateurs dans OBS</h4>
-<p>Vous seul les voyez. Le dock de chat affiche les messages dès leur arrivée. Celui des spectateurs affiche leur nombre, au total et sur chaque plateforme où vous diffusez.</p>
-<ol class="do">
-  <li>Fermez OBS.</li>
-  <li>Dans Mora, ouvrez <b>Chat → Dock</b> et cliquez sur <b>Ajouter à OBS</b> sous chaque dock voulu.</li>
-  <li>Rouvrez OBS. Les docks apparaissent à droite. S’il en manque un, cochez-le dans <b>Docks</b> : <b>Mora chat</b> ou <b>Mora viewers</b>.</li>
-</ol>
-<p class="small">Vous utilisez Streamlabs Desktop ? Cliquez sur <b>Copier le lien</b> sous <b>Dock du chat</b> ou <b>Dock des spectateurs</b> et ouvrez-le plutôt dans une fenêtre de navigateur. Gardez ce lien privé.</p>
-
-<h4 class="where">Indicateur de délai et chat sur le stream</h4>
-<p>L’indicateur de délai montre aux spectateurs <b>EN DIRECT</b> ou leur retard. Le chat sur le stream montre votre chat aux spectateurs.</p>
-<ol class="do">
-  <li>Dans Mora, ouvrez <b>Chat → Sur le stream</b>, activez <b>Indicateur de délai</b> ou <b>Chat</b>, puis cliquez sur <b>Copier le lien</b>.</li>
-  <li>Dans OBS, cliquez sur <b>+</b> sous <b>Sources</b>, choisissez <b>Navigateur web</b> et collez le lien. Une taille d’environ 260 × 44 convient à l’indicateur de délai.</li>
-</ol>
-</section>
-
-<section class="topic" id="settings">
-<h3>Raccourcis et paramètres</h3>
-<p class="why">Tout se trouve dans les <b>Paramètres</b> de Mora.</p>
-<dl class="rows">
-  <dt>Raccourcis</dt><dd>Des touches pour appliquer un délai de 30 s, 60 s ou 2 min, revenir au direct, ou avancer les spectateurs de 10 s ou 30 s. Aucun n’est défini tant que vous ne les choisissez pas. <b>Son des raccourcis</b> confirme chaque changement. Pour un Stream Deck, ajoutez <b>Système › Raccourci clavier</b> à une touche et, dans son champ, appuyez sur le même raccourci. Certains jeux avec anti-triche bloquent les raccourcis.</dd>
-  <dt>Alertes</dt><dd>Un son ou une notification Windows quand OBS cesse d’envoyer le flux ou qu’une sortie se coupe. Si OBS capture le son de votre bureau, les spectateurs peuvent entendre l’alerte.</dd>
-  <dt>Tout le reste</dt><dd>La langue, le délai maximal, et si Mora démarre avec Windows et reste ouvert en arrière-plan, près de l’horloge, quand vous le fermez. Aussi votre version, les mises à jour, ce guide, ainsi que <b>Sauvegarder</b>, <b>Restaurer</b> et <b>Supprimer toutes les données</b>. Une sauvegarde ne contient jamais vos sorties, clés ou connexions.</dd>
-  <dt>Apparence</dt><dd>Thème et couleur d’accent.</dd>
-</dl>
-</section>
-</section>
-
-<section class="part" aria-labelledby="part-help">
-<h2 id="part-help">Aide</h2>
-
-<section class="topic" id="help">
-<h3>Un problème ?</h3>
-<p class="why">Commencez par <b>État</b>. Il indique si chaque sortie, entrée et chat fonctionne, et quoi faire en cas de problème. <b>Dernière diffusion</b> et <b>Historique</b> montrent ce qui s’est passé avant.</p>
-<dl class="fixes">
-  <dt>Mora ne s’ouvre plus après une mise à jour interrompue</dt>
-  <dd>Téléchargez le <a href="https://github.com/ahizechi/Mora/releases/latest">dernier programme d’installation</a> et relancez-le avec le même compte Windows. Vos paramètres, sorties et clés sont conservés.</dd>
-  <dt>Vous voulez signaler un problème</dt>
-  <dd>Cliquez sur <b>Signaler un problème</b> dans <b>Paramètres</b>, puis sur <b>Copier et ouvrir GitHub</b>. Décrivez ce que vous avez fait et ce qui s’est passé, puis collez le rapport. Mora en retire vos clés, mais les tickets sont publics : relisez-le avant de le publier.</dd>
-  <dt>On vous demande le fichier journal</dt>
-  <dd>Il se trouve dans <code class="path">%LOCALAPPDATA%\Mora\logs\mora.log</code>. Relisez-le d’abord et ne partagez que les lignes utiles.</dd>
-</dl>
-</section>
-
-<section class="topic" id="words">
-<h3>Lexique</h3>
-<dl class="rows">
-  <dt>Clé de stream</dt><dd>Un code secret qui permet de diffuser sur votre compte. Toute personne qui l’a peut diffuser à votre place : ne la partagez jamais.</dd>
-  <dt>Serveur</dt><dd>L’adresse à laquelle un flux est envoyé. Les adresses qui commencent par <code>rtmps://</code> sont chiffrées.</dd>
-  <dt>Sortie</dt><dd>Une destination où Mora envoie votre flux, comme votre chaîne Twitch.</dd>
-  <dt>Délai</dt><dd>Le retard de vos spectateurs sur vous.</dd>
-  <dt>Encodeur</dt><dd>La partie d’OBS qui transforme votre image et votre son en flux.</dd>
-  <dt>Débit</dt><dd>La quantité de données que votre flux utilise chaque seconde. Plus il est élevé, plus l’image est belle, mais plus il faut de débit montant.</dd>
-  <dt>CBR</dt><dd>Débit constant : la même quantité de données chaque seconde.</dd>
-  <dt>Image clé</dt><dd>Une image complète dans le flux. Mora change le délai sur les images clés.</dd>
-  <dt>Enhanced Broadcasting</dt><dd>Une fonction d’OBS qui envoie plusieurs versions de votre flux en même temps. Pour Mora, elle doit être désactivée.</dd>
-  <dt>Serveur WebSocket</dt><dd>Un réglage d’OBS qui permet aux applications de votre PC, comme Mora, de communiquer avec OBS.</dd>
-  <dt>Source navigateur</dt><dd>Une source OBS qui affiche une page web dans votre scène.</dd>
-  <dt>Dock</dt><dd>Un petit panneau dans la fenêtre d’OBS.</dd>
-</dl>
-</section>
-</section>
-</main>
+<div class="flow" aria-label="Où se place Mora">
+  <div class="flow-step"><b>OBS</b><span>Envoie un seul flux à Mora sur votre PC</span></div>
+  <div class="flow-arrow" aria-hidden="true">→</div>
+  <div class="flow-step mora"><b>Mora</b><span>Le retient pendant le délai que vous choisissez</span></div>
+  <div class="flow-arrow" aria-hidden="true">→</div>
+  <div class="flow-step"><b>Vos plateformes</b><span>Twitch, YouTube, TikTok, Kick ou tout serveur RTMP</span></div>
 </div>
 
-<script>
-(() => {
-  const links = new Map([...document.querySelectorAll('.toc a[href^="#"]')].map(a => [a.hash.slice(1), a]));
-  if (!("IntersectionObserver" in window) || !links.size) return;
-  const mark = id => links.forEach((a, key) => key === id ? a.setAttribute("aria-current", "location") : a.removeAttribute("aria-current"));
-  const seen = new Set();
-  const observer = new IntersectionObserver(entries => {
-    entries.forEach(entry => entry.isIntersecting ? seen.add(entry.target.id) : seen.delete(entry.target.id));
-    const first = [...links.keys()].find(id => seen.has(id));
-    if (first) mark(first);
-  }, { rootMargin: "0px 0px -65% 0px" });
-  links.forEach((a, id) => { const target = document.getElementById(id); if (target) observer.observe(target); });
-})();
-</script>
+<div class="card">
+  <h3>Avant de commencer</h3>
+  <ul>
+    <li>Windows 10 ou 11, 64 bits.</li>
+    <li><b>OBS Studio</b> ou <b>Streamlabs Desktop</b>. La vidéo verticale demande OBS 31.1 ou plus récent.</li>
+    <li>Une clé de diffusion pour chaque plateforme, ou l’accès à TikTok LIVE via Streamlabs.</li>
+    <li>Un débit montant suffisant. Mora envoie une copie complète de votre flux à chaque plateforme : deux plateformes à 8 000 kbit/s demandent environ 17 Mbit/s stables en envoi, avec de la marge.</li>
+  </ul>
+</div>
+
+<div class="callout"><p>Les clés de vos plateformes restent dans Mora, enregistrées dans le Gestionnaire d’identification de Windows. OBS ne reçoit que la clé locale de Mora.</p></div>
+
+<section>
+<h2 id="obs"><span class="num">1</span>Connecter OBS à Mora</h2>
+<p class="intro">OBS envoie votre flux à Mora au lieu de l’envoyer directement à Twitch ou YouTube. L’onglet <b>Configuration</b> de Mora affiche les mêmes étapes, avec des boutons <b>Copier</b>.</p>
+<ol class="steps">
+  <li><span class="step-title">Ouvrez Configuration dans Mora</span>
+    <p>Choisissez <b>Configuration</b> dans la barre du haut. Sous <b>Envoyer OBS vers Mora</b>, choisissez <b>OBS</b> ou <b>Streamlabs</b>. À la première ouverture de Mora, <b>En direct</b> affiche aussi ces étapes.</p>
+  </li>
+  <li><span class="step-title">Collez le serveur et la clé de Mora dans OBS</span>
+    <p><b>Dans OBS Studio :</b></p>
+    <ol>
+      <li>Ouvrez <b>Paramètres → Diffusion</b> et réglez <b>Service</b> sur <b>Personnalisé…</b></li>
+      <li>Dans Mora, cliquez sur <b>Copier</b> à côté de <b>Serveur</b>. Collez-le dans le champ <b>Serveur</b> d’OBS.</li>
+      <li>Dans Mora, cliquez sur <b>Copier</b> à côté de <b>Clé de diffusion</b>. Collez-la dans le champ de clé de diffusion d’OBS.</li>
+    </ol>
+    <p><b>Dans Streamlabs Desktop :</b> ouvrez <b>Settings → Stream</b> et choisissez <b>Stream to custom ingest</b>. Collez le serveur de Mora dans <b>URL</b> et la clé de Mora dans <b>Stream Key</b>.</p>
+  </li>
+  <li><span class="step-title">Vérifiez les paramètres de sortie d’OBS</span>
+    <p>Dans OBS, ouvrez <b>Paramètres → Sortie</b>, réglez le <b>Mode de sortie</b> sur <b>Avancé</b> et ouvrez l’onglet <b>Diffusion</b>. Dans Streamlabs Desktop, ouvrez <b>Settings → Output</b> et choisissez <b>Advanced</b>.</p>
+    <ul>
+      <li><b>Encodeur :</b> H.264, par exemple x264 ou NVENC H.264.</li>
+      <li><b>Contrôle du débit :</b> CBR, avec un <b>débit</b> de 8 000 kbit/s ou moins.</li>
+      <li><b>Intervalle d’images clés :</b> 2 s. Mora change le délai sur les images clés : avec 2 s, les changements restent rapides et propres.</li>
+      <li><b>Audio :</b> AAC. Dans <b>Paramètres → Audio</b>, réglez la <b>Fréquence d’échantillonnage</b> sur <b>48 kHz</b> et les <b>Canaux</b> sur <b>Stéréo</b>.</li>
+      <li><b>Enhanced Broadcasting</b> et toute option multipiste : désactivés.</li>
+    </ul>
+  </li>
+</ol>
+<div class="callout warn"><p>Collez dans OBS la clé de Mora, jamais votre clé Twitch, YouTube, TikTok ou Kick. Celles-ci vont dans les sorties de Mora, à la section 2.</p></div>
+
+<h3>Si la connexion échoue</h3>
+<div class="table"><table>
+  <tr><th>Ce que vous voyez</th><th>Que faire</th></tr>
+  <tr><td>OBS signale une clé incorrecte ou ne peut pas se connecter</td><td>Vérifiez que Mora est ouvert. Dans <b>Configuration</b>, cliquez sur <b>Copier</b> à côté de <b>Clé de diffusion</b> et collez-la à nouveau dans OBS.</td></tr>
+  <tr><td>Mora vous demande de désactiver Enhanced Broadcasting ou le multipiste</td><td>Désactivez Enhanced Broadcasting dans OBS, puis relancez la diffusion.</td></tr>
+  <tr><td>Configuration indique des images clés toutes les 4 s ou plus</td><td>Réglez l’<b>Intervalle d’images clés</b> sur 2 s. Avec des intervalles plus longs, les changements de délai sautent, et au-delà de 10 s Twitch désactive la qualité Source.</td></tr>
+  <tr><td>Mora signale que votre flux dépasse 8,5 Mbit/s</td><td>Baissez le débit d’OBS à 8 000 kbit/s ou moins. Twitch n’accepte pas davantage.</td></tr>
+  <tr><td>Mora refuse le son</td><td>Dans OBS, ouvrez <b>Paramètres → Audio</b>. Réglez la <b>Fréquence d’échantillonnage</b> sur 48 kHz et les <b>Canaux</b> sur Stéréo, puis relancez la diffusion. Mora n’accepte pas le son à 44,1 kHz, mono ou surround.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="outputs"><span class="num">2</span>Ajouter vos plateformes</h2>
+<p class="intro">Chaque endroit où vous diffusez est une sortie. Vous pouvez en ajouter jusqu’à huit, et chacune reçoit sa propre copie de votre flux.</p>
+<ol class="steps">
+  <li><span class="step-title">Ajoutez une sortie</span>
+    <p>Ouvrez <b>Sorties</b>, cliquez sur <b>+ Ajouter une sortie</b> et choisissez la plateforme. Mora indique où cette plateforme range votre clé :</p>
+    <ul>
+      <li><b>Twitch :</b> Tableau de bord des créateurs → Paramètres → Stream → Clé de stream principale. Laissez le <b>Serveur</b> sur le plus proche.</li>
+      <li><b>YouTube :</b> YouTube Studio → Créer → Passer au direct, puis copiez la clé de diffusion.</li>
+      <li><b>Kick :</b> Creator Dashboard → Channel → Stream URL and Key. Copiez les deux.</li>
+      <li><b>TikTok :</b> voir la <a href="#tiktok">section 5</a>.</li>
+      <li><b>Personnalisée :</b> tout serveur RTMP ou RTMPS. Collez l’adresse complète donnée par votre fournisseur, par exemple <code>rtmp://example.com/live</code>. Choisissez <code>rtmps://</code> s’il est proposé, car il est chiffré.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Collez la clé et choisissez la vidéo</span>
+    <p>Collez la clé de diffusion et, si vous le souhaitez, donnez un nom à la sortie. Réglez <b>Vidéo</b> sur <b>Horizontal</b> (16:9 classique) ou <b>Vertical</b> (9:16 pour mobile, voir la <a href="#vertical">section 4</a>).</p>
+  </li>
+  <li><span class="step-title">Enregistrez</span>
+    <p>Mora enregistre la clé dans le Gestionnaire d’identification de Windows et ne l’affiche plus jamais. Pour la changer, cliquez sur <b>Modifier</b> et collez la nouvelle.</p>
+  </li>
+</ol>
+<p>Chaque sortie a un interrupteur. Activer une sortie démarre Mora s’il est arrêté. Pendant le direct, vous pouvez activer, désactiver, modifier ou supprimer une sortie sans interrompre les autres.</p>
+</section>
+
+<section>
+<h2 id="delay"><span class="num">3</span>Diffuser avec un délai</h2>
+<p class="intro">Le délai se règle dans Mora : vous pouvez le changer à tout moment sans relancer votre diffusion.</p>
+<div class="card">
+  <h3>À vérifier avant votre première diffusion</h3>
+  <ul class="checklist">
+    <li>OBS utilise le serveur et la clé de Mora, pas une clé de plateforme.</li>
+    <li>OBS utilise H.264, CBR à 8 000 kbit/s ou moins, une image clé toutes les 2 s, l’audio AAC à 48 kHz stéréo, et Enhanced Broadcasting est désactivé.</li>
+    <li>Chaque sortie a sa propre clé de plateforme et le bon réglage <b>Vidéo</b>.</li>
+  </ul>
+</div>
+<ol class="steps">
+  <li><span class="step-title">Choisissez un délai</span>
+    <p>Dans <b>En direct</b>, choisissez <b>En direct</b> (sans délai), <b>10 s</b>, <b>30 s</b>, <b>60 s</b> ou <b>2 min</b>. <b>−</b> et <b>+</b> l’ajustent par pas de 2 secondes.</p>
+  </li>
+  <li><span class="step-title">Lancez la diffusion dans OBS</span>
+    <p>Avec un délai, les spectateurs ne voient rien tant que Mora n’a pas enregistré cette durée. La barre du haut affiche un compte à rebours, par exemple <b>Démarrage dans 22 s</b>. Dès qu’OBS envoie, <b>Configuration</b> indique si les images clés arrivent toutes les 2 s.</p>
+  </li>
+  <li><span class="step-title">Changez le délai pendant le direct</span>
+    <ul>
+      <li><b>Ajouter du délai</b> rejoue les dernières secondes. Les spectateurs les revoient.</li>
+      <li><b>Réduire le délai</b> fait un saut en avant. Les spectateurs manquent ces secondes.</li>
+      <li><b>Annuler</b> revient au délai précédent.</li>
+      <li>Tant qu’il y a un délai, votre chat a de l’avance sur ce que voient les spectateurs.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Arrêtez la diffusion</span>
+    <p>Quand vous arrêtez OBS, Mora continue d’envoyer les secondes que les spectateurs n’ont pas encore vues (<b>Fin dans 28 s</b>), puis s’arrête. <b>Terminer maintenant</b> les saute. Si vous relancez OBS avant la fin, la diffusion continue.</p>
+    <p><b>Arrêter</b>, dans la barre du haut de Mora, demande confirmation puis fait de même : les spectateurs voient encore les dernières secondes. Mora reste ensuite arrêté jusqu’à ce que vous cliquiez sur <b>Démarrer Mora</b> ou activiez une sortie, alors arrêtez aussi la diffusion dans OBS.</p>
+  </li>
+</ol>
+<p>Le <b>délai maximal</b> est de 2 minutes. Pour choisir 1 ou 3 minutes, ouvrez <b>Paramètres → Général</b> hors diffusion.</p>
+</section>
+
+<section>
+<h2 id="vertical"><span class="num">4</span>Vidéo verticale <span class="optional">Facultatif</span></h2>
+<p class="intro">Pour TikTok, Shorts et Reels. OBS crée la vidéo verticale avec le plugin gratuit <b>Aitum Vertical</b>, et Mora la transmet. Le même réglage de délai pilote les deux vidéos. <b>Configuration → Vidéo verticale</b> vérifie chaque étape pour vous.</p>
+<ol class="steps">
+  <li><span class="step-title">Ajoutez une sortie verticale</span>
+    <p>Dans <b>Sorties</b>, ajoutez ou modifiez une sortie et réglez sa <b>Vidéo</b> sur <b>Vertical</b>. Les nouvelles sorties TikTok démarrent en Vertical une fois que Mora a trouvé Aitum Vertical. Avant cela, elles démarrent en Horizontal pour pouvoir diffuser tout de suite.</p>
+  </li>
+  <li><span class="step-title">Installez Aitum Vertical</span>
+    <p>Cliquez sur <b>Télécharger Aitum Vertical</b> pour ouvrir la page de téléchargement officielle d’Aitum. Fermez OBS, lancez l’installateur, puis rouvrez OBS. Mora n’installe rien lui-même.</p>
+  </li>
+  <li><span class="step-title">Connectez Mora à OBS</span>
+    <p>Le serveur WebSocket d’OBS permet à Mora de communiquer avec OBS sur votre PC.</p>
+    <ol>
+      <li>Dans OBS, ouvrez <b>Outils → Paramètres du serveur WebSocket</b>. Cochez <b>Activer le serveur WebSocket</b> et notez le port (souvent 4455) et le mot de passe.</li>
+      <li>Dans Mora, ouvrez <b>Configuration → Vidéo verticale</b>. Sur la ligne <b>Connexion à OBS</b>, cliquez sur <b>Connecter</b> et saisissez le port et le mot de passe.</li>
+    </ol>
+  </li>
+  <li><span class="step-title">Composez l’image verticale</span>
+    <p>Ajoutez des sources au canevas vertical d’Aitum. Pour montrer toute votre scène horizontale, ajoutez-la comme source de scène et adaptez-la au canevas. Il restera de l’espace en haut et en bas.</p>
+  </li>
+  <li><span class="step-title">Ajoutez une diffusion dans Aitum Vertical</span>
+    <p>Ouvrez <b>Vertical Settings → Streaming</b>. Ajoutez une sortie, activez-la et faites-la démarrer et s’arrêter avec la diffusion principale d’OBS. Réglez son débit sur <b>8 000 kbit/s</b> ou moins : Aitum garde son propre débit même quand il reprend les réglages d’encodeur d’OBS.</p>
+  </li>
+  <li><span class="step-title">Collez le serveur et la clé verticale de Mora dans cette sortie</span>
+    <p>Dans Mora, sur la ligne <b>Le flux vertical arrive dans Mora</b>, cliquez sur <b>Copier le serveur</b> et <b>Copier la clé</b>. Collez les deux dans la sortie Aitum et enregistrez. Le flux vertical utilise le même serveur que le flux horizontal, avec une autre clé.</p>
+  </li>
+  <li><span class="step-title">Vérifiez, puis lancez OBS quand tout est prêt</span>
+    <p>Cliquez sur <b>Vérifier</b> à côté de <b>Vidéo verticale</b> pour confirmer la sortie Aitum. Aitum démarre avec OBS. <b>Le flux vertical arrive dans Mora</b> affiche alors <b>Réception</b>, et État indique les deux entrées comme connectées.</p>
+  </li>
+</ol>
+<div class="callout"><ul>
+  <li>Chaque vidéo change de délai sur ses propres images clés : juste après un changement, les deux peuvent avoir jusqu’à 2 secondes d’écart environ.</li>
+  <li>Si une vidéo s’arrête, seules les sorties qui l’utilisent l’attendent.</li>
+  <li>Si aucune sortie n’est en Vertical, Mora laisse la vidéo verticale hors de En direct, et État l’indique comme <b>Inutilisé</b>.</li>
+</ul></div>
+
+<h3>Si cela ne fonctionne pas</h3>
+<div class="table"><table>
+  <tr><th>Ce que vous voyez</th><th>Que faire</th></tr>
+  <tr><td>Mora vous demande d’installer Aitum Vertical avec OBS fermé</td><td>OBS n’a pas chargé le plugin. Installez-le avec OBS fermé, rouvrez OBS et réessayez.</td></tr>
+  <tr><td>Mora indique qu’Aitum Vertical demande OBS 31.1 ou plus récent</td><td>Mettez OBS à jour, puis réinstallez Aitum Vertical avec OBS fermé.</td></tr>
+  <tr><td>OBS apparaît comme non connecté</td><td>Faites l’étape 3. Vérifiez qu’OBS est ouvert et que son serveur WebSocket est activé.</td></tr>
+  <tr><td>OBS a refusé le mot de passe</td><td>Copiez à nouveau le mot de passe dans <b>Paramètres du serveur WebSocket</b> d’OBS, puis cliquez sur <b>Connecter</b> dans Configuration.</td></tr>
+  <tr><td>Mora vous demande d’ajouter une diffusion dans Aitum Vertical</td><td>Ajoutez et activez une sortie dans <b>Vertical Settings → Streaming</b>, puis vérifiez son serveur et sa clé.</td></tr>
+  <tr><td>L’état reste sur <b>En attente du flux vertical</b></td><td>Vérifiez que la sortie Aitum est activée et démarre avec OBS. Comparez son serveur et sa clé avec ceux de Mora, puis lancez OBS.</td></tr>
+  <tr><td>L’image verticale est noire ou vide</td><td>Ajoutez votre scène ou vos sources au canevas vertical. L’installation d’Aitum ne copie pas votre scène horizontale.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="tiktok"><span class="num">5</span>TikTok <span class="optional">Facultatif</span></h2>
+<p class="intro">TikTok décide quels comptes peuvent diffuser depuis un PC. Utilisez la méthode dont dispose votre compte. Sur les deux types de sortie TikTok, <b>LIVE Center</b> ouvre TikTok LIVE Center dans votre navigateur.</p>
+
+<h3>Via Streamlabs (aucune clé à copier)</h3>
+<p>Mora lance votre TikTok LIVE quand votre flux différé commence, et le termine une fois que les spectateurs ont vu les dernières secondes différées.</p>
+<ol class="steps">
+  <li><span class="step-title">Vérifiez votre compte</span>
+    <p>Connectez-vous à Streamlabs Desktop et reliez TikTok. Si vous voyez <b>Apply for TikTok Live Permission</b>, faites la demande et attendez l’accord de TikTok. Se connecter ne suffit pas pour obtenir l’accès au LIVE.</p>
+  </li>
+  <li><span class="step-title">Connectez-vous dans Mora</span>
+    <p>Allez dans <b>Sorties → + Ajouter une sortie → TikTok → Streamlabs → Connecter</b>. Connectez-vous à Streamlabs dans votre navigateur, puis revenez dans Mora. Si vous ne pouvez pas utiliser le navigateur, <b>Utiliser un jeton Streamlabs</b> accepte un jeton à la place.</p>
+  </li>
+  <li><span class="step-title">Renseignez les détails du direct</span>
+    <p>Saisissez un <b>Titre</b>, un <b>Jeu</b> et le <b>Public</b>. Pour le jeu, tapez son nom, cliquez sur <b>Rechercher</b> et choisissez-le dans la liste. Gardez <b>Autre</b> pour un direct sans jeu. Laissez <b>Vidéo</b> sur <b>Vertical</b> (voir la <a href="#vertical">section 4</a>) ou choisissez Horizontal, puis cliquez sur <b>Enregistrer</b>.</p>
+  </li>
+  <li><span class="step-title">Lancez la diffusion dans OBS comme d’habitude</span>
+    <p>Les changements de délai et les reconnexions gardent le même TikTok LIVE. Vous ne pouvez pas modifier ces réglages TikTok pendant la diffusion ni pendant la diffusion des dernières secondes différées.</p>
+  </li>
+</ol>
+<div class="callout warn"><p>Streamlabs n’a pas approuvé l’utilisation de sa connexion par Mora : cela peut cesser de fonctionner sans préavis. Lancer OBS diffuse vers toutes les sorties activées dans Mora.</p></div>
+
+<h3>Si cela ne fonctionne pas</h3>
+<div class="table"><table>
+  <tr><th>Ce que vous voyez</th><th>Que faire</th></tr>
+  <tr><td>Mora vous demande de reconnecter Streamlabs</td><td>Cliquez sur <b>Reconnecter</b> sur la sortie TikTok.</td></tr>
+  <tr><td>Mora indique que l’accès à TikTok LIVE n’est pas activé pour ce compte</td><td>Cliquez sur <b>Demander l’accès</b> à côté de l’avertissement. Une fois l’accord de TikTok obtenu, cliquez sur <b>Vérifier à nouveau</b>. La vérification ne lance jamais de diffusion.</td></tr>
+  <tr><td>Mora vous demande de vérifier TikTok LIVE Monitor</td><td>Arrêtez la diffusion et laissez le délai se terminer. Terminez tout LIVE ouvert dans TikTok LIVE Monitor, puis cliquez sur <b>J’ai terminé le LIVE dans LIVE Monitor</b>.</td></tr>
+  <tr><td>TikTok a refusé la diffusion</td><td>Arrêtez la diffusion, laissez le délai se terminer, puis relancez. TikTok reçoit un nouveau LIVE.</td></tr>
+</table></div>
+
+<h3>Avec une clé de diffusion</h3>
+<p>Uniquement si TikTok fournit à votre compte une URL de serveur et une clé de diffusion.</p>
+<ol class="steps">
+  <li><span class="step-title">Récupérez la clé</span>
+    <p>Ouvrez TikTok LIVE Producer sur le site de TikTok et préparez un LIVE. Copiez l’<b>URL du serveur</b> et la <b>clé de diffusion</b>.</p>
+  </li>
+  <li><span class="step-title">Ajoutez-la à Mora</span>
+    <p>Allez dans <b>Sorties → + Ajouter une sortie → TikTok → Clé de diffusion</b>. Collez les deux, choisissez la <b>Vidéo</b> (Vertical demande Aitum Vertical, voir la <a href="#vertical">section 4</a>), puis cliquez sur <b>Enregistrer</b>.</p>
+  </li>
+  <li><span class="step-title">Remplacez-la quand TikTok la change</span>
+    <p>TikTok crée une nouvelle URL de serveur et une nouvelle clé pour chaque LIVE. Avant de passer en direct, cliquez sur <b>Modifier</b> sur la sortie TikTok et collez les deux. Si TikTok refuse une ancienne clé, la sortie affiche <b>Corriger la clé</b>. Vos autres sorties continuent.</p>
+  </li>
+</ol>
+</section>
+
+<section>
+<h2 id="chat"><span class="num">6</span>Chat <span class="optional">Facultatif</span></h2>
+<p class="intro">Lisez ensemble les chats Twitch, YouTube, TikTok et Kick : dans Mora, dans un dock OBS privé ou sur votre stream.</p>
+<ol class="steps">
+  <li><span class="step-title">Ajoutez un chat</span>
+    <p>Ouvrez <b>Chat</b>, cliquez sur <b>+ Ajouter un chat</b> et choisissez la plateforme. Collez le nom ou le lien de la chaîne.</p>
+    <ul>
+      <li><b>YouTube :</b> choisissez <b>Clé API</b> (plus fiable ; demande une clé YouTube Data API v3) ou <b>Chat public (expérimental)</b> (sans clé, mais peut cesser de fonctionner quand YouTube modifie sa page).</li>
+      <li><b>TikTok :</b> votre compte Streamlabs connecté remplit le nom d’utilisateur. Le chat TikTok passe par Euler Stream, un service distinct. Cliquez sur <b>Obtenir une clé Euler Stream</b> (ou ouvrez <a href="https://www.eulerstream.com/dashboard">le tableau de bord Euler Stream</a>), puis collez la clé API une seule fois.</li>
+    </ul>
+  </li>
+  <li><span class="step-title">Cliquez sur Ajouter le chat</span>
+    <p>Mora retient vos chaînes et enregistre les clés API YouTube et TikTok dans le Gestionnaire d’identification de Windows. Les chats activés se reconnectent au redémarrage de Mora.</p>
+  </li>
+  <li><span class="step-title">Gérez vos chats</span>
+    <p>Chaque chat a un interrupteur et un bouton <b>Modifier</b>. Désactiver un chat conserve sa chaîne et sa clé. <b>Supprimer</b>, dans <b>Modifier</b>, les efface. <b>Filtres</b> permet de masquer des personnes et de mettre des mots en évidence. <b>À l’écran</b> permet de choisir ce que voient les spectateurs.</p>
+  </li>
+</ol>
+<p>Le chat TikTok se reconnecte tout seul. Tant que votre TikTok est hors ligne, Mora ne le vérifie que pendant que vous diffusez via Mora. Pour vérifier plus tôt, cliquez sur <b>Modifier</b> sur le chat TikTok, puis sur <b>Enregistrer</b>.</p>
+<p>La connexion à Twitch est facultative. Elle sert seulement à afficher les images des badges de votre chaîne. <b>Se déconnecter</b> les retire.</p>
+</section>
+
+<section>
+<h2 id="overlays"><span class="num">7</span>Superpositions et dock de chat OBS <span class="optional">Facultatif</span></h2>
+
+<h3>Dock de chat privé dans OBS</h3>
+<p>Vous seul voyez le dock. Il affiche le chat en temps réel, en avance sur votre flux différé.</p>
+<ol class="steps">
+  <li><span class="step-title">Fermez OBS</span></li>
+  <li><span class="step-title">Dans Mora, ouvrez Chat → Dock et cliquez sur Ajouter à OBS</span></li>
+  <li><span class="step-title">Rouvrez OBS</span>
+    <p>Mora chat s’ouvre sur le bord droit d’OBS. S’il n’y est pas, cochez-le dans le menu <b>Docks</b> d’OBS. Placez-le où vous voulez, puis fermez OBS une fois pour qu’il retienne son emplacement.</p>
+  </li>
+</ol>
+<p>Vous utilisez Streamlabs Desktop ? Cliquez sur <b>Copier le lien du dock</b> et ouvrez le lien dans une fenêtre de navigateur. Gardez ce lien privé.</p>
+
+<h3>Indicateur de délai et chat à l’écran</h3>
+<p>Ils apparaissent sur votre stream : les spectateurs les voient.</p>
+<ol class="steps">
+  <li><span class="step-title">Activez-le</span>
+    <p>Dans <b>Chat → À l’écran</b>, activez <b>Indicateur de délai</b> ou <b>Chat à l’écran</b>, puis cliquez sur <b>Copier le lien</b>.</p>
+  </li>
+  <li><span class="step-title">Ajoutez-le à OBS</span>
+    <p>Dans OBS, allez dans <b>Sources → + → Navigateur</b> et collez le lien. Une taille d’environ 260 × 44 convient à l’indicateur de délai.</p>
+  </li>
+</ol>
+<p>L’indicateur affiche <b>EN DIRECT</b>, ou le délai réel qu’ont les spectateurs.</p>
+</section>
+
+<section>
+<h2 id="settings"><span class="num">8</span>Raccourcis, alertes et apparence <span class="optional">Facultatif</span></h2>
+<div class="table terms"><table>
+  <tr><th>Dans Paramètres</th><th>À quoi ça sert</th></tr>
+  <tr><td><b>Raccourcis</b></td><td>Raccourcis clavier pour appliquer un délai de 30 s, 60 s ou 2 min, <b>Revenir au direct</b> ou passer 10 s ou 30 s pour rapprocher les spectateurs du direct, par exemple <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd>. <b>Stream Deck → Comment le configurer</b> explique comment les utiliser sur un Stream Deck. Certains jeux avec anti-triche bloquent les raccourcis.</td></tr>
+  <tr><td><b>Alertes</b></td><td>Sons et notifications Windows quand une sortie tombe ou réessaie sans cesse, quand OBS cesse d’envoyer ou quand une sortie revient. <b>Tester</b> en joue une. Les spectateurs peuvent entendre les sons d’alerte si OBS capture le son de votre bureau.</td></tr>
+  <tr><td><b>Général → Langue</b></td><td>Choisissez English, Español, Français, Deutsch ou Português (Brasil). Cliquez sur <b>Redémarrer Mora</b> une fois la diffusion terminée pour l’appliquer à la fenêtre, aux alertes Windows, au dock de chat, à l’indicateur de délai et au chat à l’écran. Les messages des spectateurs gardent leur texte d’origine.</td></tr>
+  <tr><td><b>Apparence</b></td><td>Thème et couleur d’accentuation de la fenêtre de Mora.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="help"><span class="num">9</span>État et assistance</h2>
+<ul>
+  <li><b>État → Maintenant</b> indique si chaque sortie, entrée et chat fonctionne, et que faire en cas de problème.</li>
+  <li><b>État → Dernière diffusion</b> et <b>Historique</b> montrent ce qui s’est passé lors des diffusions précédentes.</li>
+  <li>Si Mora ne s’ouvre plus après une mise à jour interrompue, téléchargez le <a href="https://github.com/ahizechi/Mora/releases/latest">dernier installateur de Mora</a> et relancez-le avec le même compte Windows. Mora est réparé et vos paramètres, sorties et clés sont conservés.</li>
+  <li>Pour signaler un problème, ouvrez <a href="https://github.com/ahizechi/Mora/issues">les tickets Mora sur GitHub</a>. Indiquez la version affichée dans <b>Paramètres → Général</b>, ce que vous avez fait, ce que vous attendiez et ce qui s’est passé.</li>
+  <li><b>Paramètres → Général → Copier le rapport d’assistance</b> copie un rapport sans les clés ni les mots de passe connus. Les tickets GitHub sont publics : relisez-le avant de le publier. N’y mettez ni clé de diffusion, ni mot de passe, ni lien de connexion, ni chat privé.</li>
+  <li>Si on vous demande un journal, Mora en écrit un dans <code>%LOCALAPPDATA%\Mora\logs\mora.log</code>. Ne partagez que les lignes utiles, après les avoir lues.</li>
+</ul>
+</section>
+
+<section>
+<h2 id="words"><span class="num">10</span>Les mots de ce guide</h2>
+<div class="table terms"><table>
+  <tr><th>Mot</th><th>Ce qu’il veut dire</th></tr>
+  <tr><td><b>Clé de diffusion</b></td><td>Un code privé qui permet de diffuser sur un compte. Toute personne qui l’a peut diffuser sur ce compte : ne le partagez jamais.</td></tr>
+  <tr><td><b>Serveur</b> (RTMP, RTMPS)</td><td>L’adresse à laquelle un flux est envoyé. RTMPS en est la version chiffrée.</td></tr>
+  <tr><td><b>Sortie</b></td><td>Un endroit où Mora envoie votre flux, comme votre chaîne Twitch.</td></tr>
+  <tr><td><b>Délai</b></td><td>Le retard de vos spectateurs sur le temps réel.</td></tr>
+  <tr><td><b>Encodeur</b></td><td>La partie d’OBS qui transforme votre image et votre son en flux. Mora demande de la vidéo H.264 et de l’audio AAC.</td></tr>
+  <tr><td><b>Débit</b> (kbit/s)</td><td>La quantité de données utilisée chaque seconde par votre flux. Plus il est élevé, plus l’image est belle, mais plus il faut de débit montant.</td></tr>
+  <tr><td><b>CBR</b></td><td>Débit constant : le flux utilise la même quantité de données chaque seconde.</td></tr>
+  <tr><td><b>Image clé</b></td><td>Une image complète dans le flux. Les images intermédiaires n’enregistrent que les changements. Mora change le délai sur les images clés.</td></tr>
+  <tr><td><b>Enhanced Broadcasting</b></td><td>Une fonction d’OBS qui envoie plusieurs versions de votre flux à la fois. Mora demande qu’elle soit désactivée.</td></tr>
+  <tr><td><b>Serveur WebSocket</b></td><td>Un réglage d’OBS qui permet aux applications de votre PC, comme Mora, de communiquer avec OBS.</td></tr>
+  <tr><td><b>Source navigateur</b></td><td>Une source OBS qui affiche une page web dans votre scène. L’indicateur de délai et le chat à l’écran de Mora en utilisent une.</td></tr>
+  <tr><td><b>Dock</b></td><td>Un petit panneau dans la fenêtre d’OBS.</td></tr>
+  <tr><td><b>Gestionnaire d’identification</b></td><td>La partie de Windows qui conserve les mots de passe et les clés en sécurité.</td></tr>
+</table></div>
+</section>
+
+</main>
+</div>
 </body>
 </html>

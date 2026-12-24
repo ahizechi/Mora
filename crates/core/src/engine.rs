@@ -163,10 +163,7 @@ pub struct RelayEngine {
     /// rest of that pause, and the delay viewers get includes it.
     pending_wait_ms: i64,
 
-    /// The delay in force. Lowered, for this broadcast only, when the ring cannot hold it.
     target_delay_ms: i64,
-    /// The delay the user last asked for; what the next broadcast starts from.
-    chosen_delay_ms: i64,
     max_delay_ms: i64,
     /// One keyframe interval (GOP) in ms. Splice granularity, and the margin the
     /// sticky-target ramp uses so normal drift never re-triggers it.
@@ -175,13 +172,6 @@ pub struct RelayEngine {
     pending_splice: bool,
     /// Finish a requested return to Live when the next input IDR arrives.
     live_cut_pending: bool,
-    /// The delay changed while the cursor was still in an earlier input epoch than the newest
-    /// one (OBS away, or only just back). The new epoch joins after the old tail and the
-    /// outage, so it can start later than the new target asks for; see
-    /// [`maybe_cut_to_target`](Self::maybe_cut_to_target).
-    settle_after_join: bool,
-    /// The pending splice may end a pause between epochs: restart the pacing schedule on it.
-    restart_pacing: bool,
     /// After an audio-snapped splice, the IDR's source DTS: video before it is stale
     /// (pre-IDR) and dropped by the emit loop until the IDR is reached.
     splice_floor: Option<i64>,
@@ -228,13 +218,10 @@ impl RelayEngine {
             ended_delay_ms: 0,
             pending_wait_ms: 0,
             target_delay_ms: target,
-            chosen_delay_ms: target,
             max_delay_ms: max,
             gop_ms,
             pending_splice: false,
             live_cut_pending: false,
-            settle_after_join: false,
-            restart_pacing: false,
             splice_floor: None,
             started: false,
             emitted: 0,
@@ -251,9 +238,9 @@ impl RelayEngine {
     /// Start a new input epoch without carrying media or measurements from the previous
     /// broadcast. Destination-only reconnects must use `on_reconnect` instead.
     pub fn reset_input(&mut self) {
-        let chosen = self.chosen_delay_ms;
+        let target = self.target_delay_ms;
         *self = Self::new(&self.config);
-        self.set_delay_ms(chosen);
+        self.set_delay_ms(target);
     }
 
     /// Continue the current broadcast with a new input epoch (OBS published again while
@@ -291,8 +278,6 @@ impl RelayEngine {
             };
         }
         self.input_ended = true;
-        // A cut to live still waiting for its keyframe happens once OBS is back.
-        self.settle_after_join |= self.live_cut_pending;
         self.live_cut_pending = false;
     }
 
@@ -401,46 +386,17 @@ impl RelayEngine {
                     }
                     self.live_cut_pending = false;
                 }
-                if !self.started && !self.input_ended && self.ring_nearly_full() {
-                    // The opening delay will never be held: lower it now. Destinations connect
-                    // only when it is, and `poll` runs only once they have.
-                    let achievable = self.achievable_max_delay_ms();
-                    if self.target_delay_ms > achievable {
-                        self.retarget(achievable);
-                    }
-                }
             }
         }
-    }
-
-    /// The ring has used the room [`achievable_max_delay_ms`](Self::achievable_max_delay_ms)
-    /// counts on, so its measured bitrate spans everything the ring can hold.
-    fn ring_nearly_full(&self) -> bool {
-        self.buffer.buffered_bytes() as f64 * (1.0 + crate::config::HEADROOM_FRAC)
-            >= self.buffer.capacity_bytes() as f64
     }
 
     /// Request a delay in milliseconds (clamped to `[0, max]`). Seeks the cursor and
     /// arms a splice; the change lands on the next IDR.
     pub fn set_delay_ms(&mut self, delay_ms: i64) {
-        self.set_delay_within_ms(delay_ms, self.max_delay_ms);
-    }
-
-    /// [`set_delay_ms`](Self::set_delay_ms) with a tighter limit for this broadcast, so two
-    /// inputs land on the same delay. The request itself is what the next broadcast starts
-    /// from ([`chosen_delay_ms`](Self::chosen_delay_ms)).
-    pub fn set_delay_within_ms(&mut self, delay_ms: i64, limit_ms: i64) {
-        self.chosen_delay_ms = delay_ms.clamp(0, self.max_delay_ms);
-        self.retarget(self.chosen_delay_ms.min(limit_ms));
-    }
-
-    /// Aim for `delay_ms` as far as the ring allows, leaving the user's choice alone.
-    fn retarget(&mut self, delay_ms: i64) {
         let target = delay_ms.clamp(0, self.achievable_max_delay_ms());
         let previous_target = self.target_delay_ms;
         self.target_delay_ms = target;
         self.corrector.set_target_ms(target);
-        self.settle_after_join = self.input_ended || self.newest_epoch_ahead();
         if target == 0 && self.started && !self.input_ended {
             // Keep the delayed picture flowing until a fresh IDR can take us to live in one cut.
             self.live_cut_pending |=
@@ -457,10 +413,11 @@ impl RelayEngine {
         }
         // While the tail drains after OBS stopped, only a forward cut is allowed: moving
         // back would replay seconds that have already aired.
+        if self.input_ended && target >= self.buffer.current_delay_ms() {
+            return;
+        }
         let outcome = if target == 0 {
             self.buffer.seek_to_live()
-        } else if self.input_ended {
-            self.buffer.seek_forward_to_delay(target)
         } else {
             self.buffer.seek_to_delay(target)
         };
@@ -470,21 +427,12 @@ impl RelayEngine {
         // the cursor - minutes of dead air.
         if matches!(outcome, crate::buffer::SeekOutcome::Moved { .. }) {
             self.pending_splice = true;
-            // A rewind past an outage adds the outage to the delay.
-            self.settle_after_join |= self.newest_epoch_ahead();
-            self.restart_pacing |= self.settle_after_join;
         }
     }
 
     /// The current target delay in ms.
     pub fn target_delay_ms(&self) -> i64 {
         self.target_delay_ms
-    }
-
-    /// The delay the user asked for. The target is lower when the bitrate leaves no room for
-    /// it; it is never raised back during the broadcast, because viewers would see a replay.
-    pub fn chosen_delay_ms(&self) -> i64 {
-        self.chosen_delay_ms
     }
 
     fn headroom_ms(&self) -> i64 {
@@ -549,59 +497,7 @@ impl RelayEngine {
                 self.buffer.seek_to_delay(self.target_delay_ms)
             {
                 self.pending_splice = true;
-                self.settle_after_join |= self.newest_epoch_ahead();
-                self.restart_pacing |= self.settle_after_join;
             }
-        }
-    }
-
-    /// Whether the cursor has yet to pass the start of the newest input epoch. Parked on that
-    /// start it may still be waiting out the pause.
-    fn newest_epoch_ahead(&self) -> bool {
-        self.epochs.len() > 1
-            && self
-                .epochs
-                .back()
-                .and_then(|epoch| epoch.start)
-                .is_none_or(|start| {
-                    self.buffer.head_dts() - self.buffer.current_delay_ms() <= start
-                })
-    }
-
-    /// Reach a delay that was changed around an OBS outage.
-    ///
-    /// A continued broadcast plays the old tail, a pause as long as the outage, then the new
-    /// epoch ([`continue_input`](Self::continue_input)). That keeps an unchanged delay, but a
-    /// delay lowered meanwhile would never be reached: nothing else moves the cursor forward.
-    /// Once a keyframe gives the target within one GOP, cut to it in one splice, dropping the
-    /// rest of the pause. An unchanged delay never comes here, so its tail airs in full.
-    fn maybe_cut_to_target(&mut self) {
-        if !self.settle_after_join || self.pending_splice || self.input_ended {
-            return;
-        }
-        // The configured GOP, not the measured one: just after a join the two newest keyframes
-        // sit on either side of the outage, so the measurement includes it.
-        let gop = self.gop_ms;
-        let settled = if self.target_delay_ms == 0 {
-            gop / 2
-        } else {
-            gop
-        };
-        if self.effective_delay_ms() - self.target_delay_ms <= settled {
-            self.settle_after_join = self.newest_epoch_ahead();
-            return;
-        }
-        // Across the outage the nearest keyframe is the old tail's: wait for the new epoch's.
-        if self
-            .buffer
-            .forward_delay_ms(self.target_delay_ms)
-            .is_some_and(|delay| delay - self.target_delay_ms <= gop)
-        {
-            // The cursor may already be parked on that keyframe, waiting out the pause.
-            self.buffer.seek_forward_to_delay(self.target_delay_ms);
-            self.pending_splice = true;
-            self.settle_after_join = false;
-            self.restart_pacing = true;
         }
     }
 
@@ -609,7 +505,7 @@ impl RelayEngine {
     pub fn poll(&mut self, now_ms: i64) -> Vec<OutPacket> {
         let achievable = self.achievable_max_delay_ms();
         if self.target_delay_ms > achievable {
-            self.retarget(achievable);
+            self.set_delay_ms(achievable);
         }
         // Start once the first keyframe exists - and, with a delay requested, only once the
         // ring holds the whole delay. Starting earlier would send the opening seconds live
@@ -637,7 +533,6 @@ impl RelayEngine {
         }
 
         self.maybe_ramp_to_target();
-        self.maybe_cut_to_target();
 
         let mut out = Vec::new();
         loop {
@@ -662,10 +557,7 @@ impl RelayEngine {
                 // If no earlier audio is buffered, fall back to the first audio at/after the
                 // IDR (no floor needed).
                 let afirst = match vfirst {
-                    Some(v) => match self
-                        .buffer
-                        .snap_audio_before_cursor(v, self.epoch_start_for(v).unwrap_or(i64::MIN))
-                    {
+                    Some(v) => match self.buffer.snap_audio_before_cursor(v) {
                         Some(a) => {
                             self.splice_floor = Some(v);
                             Some(a)
@@ -697,13 +589,6 @@ impl RelayEngine {
                 // The headers belong to the keyframe's epoch.
                 let epoch_src = vfirst.or(afirst).unwrap_or(self.buffer.head_dts());
                 self.emit_headers(epoch_src, hdr_out_dts, &mut out);
-                // Nothing left during the pause this splice ends: that is not lateness to repay
-                // at the catch-up rate, which would undercut the delay just reached.
-                if std::mem::take(&mut self.restart_pacing)
-                    && self.pacer.lateness_ms(now_ms, hdr_out_dts) > 0
-                {
-                    self.pacer.restart_at(now_ms, hdr_out_dts);
-                }
                 self.pending_splice = false;
             }
 
@@ -1431,75 +1316,6 @@ mod tests {
         assert!(e.stats().current_delay_ms >= e.target_delay_ms() - 2_000);
         assert!(e.stats().buffered_bytes <= 1_000_000);
         assert_eq!(e.stats().forced_cuts, 0);
-    }
-
-    /// A bitrate too high for the chosen delay lowers it for the rest of that broadcast only:
-    /// it must not rise again by itself (viewers would see a replay), and the next broadcast
-    /// must start from what the user chose, not from the lowered value.
-    #[test]
-    fn a_delay_lowered_by_the_bitrate_stays_lowered_until_the_next_broadcast() {
-        let mut e = RelayEngine::new(&cfg(0, 120));
-        e.buffer = RingBuffer::new(1_000_000);
-        e.set_delay_ms(120_000);
-        let mut targets = Vec::new();
-        // Forty heavy GOPs, then forty at a tenth of the bitrate, which leaves ample room.
-        for g in 0..80 {
-            let mut media = gop_media(g, if g < 40 { 1000 } else { 100 });
-            media.sort_by_key(|unit| unit.dts);
-            for u in media {
-                let now = u.dts;
-                e.ingest(u);
-                let _ = e.poll(now);
-                if targets.last() != Some(&e.target_delay_ms()) {
-                    targets.push(e.target_delay_ms());
-                }
-            }
-        }
-        assert!(e.output_started());
-        assert!(*targets.last().unwrap() < 120_000, "{targets:?}");
-        assert!(
-            targets.windows(2).all(|pair| pair[1] < pair[0]),
-            "the delay may only ever go down by itself: {targets:?}"
-        );
-        assert!(e.achievable_max_delay_ms() > e.target_delay_ms());
-
-        e.reset_input();
-        assert_eq!(e.target_delay_ms(), 120_000, "the next broadcast");
-        // A delay the user sets is what the next broadcast starts from, whatever came before.
-        e.set_delay_ms(30_000);
-        e.reset_input();
-        assert_eq!(e.target_delay_ms(), 30_000);
-    }
-
-    /// Destinations connect only once the opening delay is nearly held, and `poll` runs only
-    /// once they are connected. A bitrate too high to ever hold the chosen delay must
-    /// therefore lower it while recording, or nothing airs until OBS stops.
-    #[test]
-    fn a_bitrate_too_high_for_the_opening_delay_still_starts_the_broadcast() {
-        let hold_after = |payload: usize| {
-            let mut e = RelayEngine::new(&cfg(0, 120));
-            e.buffer = RingBuffer::new(1_000_000);
-            e.set_delay_ms(120_000);
-            let mut lowered_early = false;
-            for g in 0..40 {
-                let mut media = gop_media(g, payload);
-                media.sort_by_key(|unit| unit.dts);
-                for u in media {
-                    e.ingest(u);
-                    lowered_early |= e.target_delay_ms() < 120_000
-                        && e.buffer.buffered_bytes() < e.buffer.capacity_bytes() / 2;
-                }
-            }
-            assert!(!lowered_early, "a short burst must not lower the delay");
-            (e.hold_remaining_ms(), e.target_delay_ms())
-        };
-        let (hold, target) = hold_after(1000);
-        assert_eq!(hold, 0, "output can start");
-        assert!(target > 0 && target < 120_000, "{target}");
-        // With room for the whole delay, the opening hold is the delay the user chose.
-        let (hold, target) = hold_after(50);
-        assert_eq!(target, 120_000);
-        assert!(hold > 0);
     }
 
     #[test]
@@ -2340,119 +2156,6 @@ mod tests {
             "the new epoch must open on its keyframe"
         );
         assert!(*at - origin(first).1 < 10_000 + GOP_MS + 100);
-    }
-
-    /// Runs a delayed broadcast, stops OBS at 30 s, changes the delay `changed_after` ms later
-    /// and has OBS back at `back_after` ms. Returns `(sent at, packet)` media and the engine.
-    fn outage(
-        delay_ms: i64,
-        change: (i64, i64),
-        back_after: Option<i64>,
-        until: i64,
-    ) -> (Vec<(i64, OutPacket)>, RelayEngine) {
-        const STOP: i64 = 30_000;
-        let (changed_after, new_delay_ms) = change;
-        let mut e = RelayEngine::new(&cfg(0, 60));
-        e.set_delay_ms(delay_ms);
-        let mut obs = LivePublisher::new(b'A', 0);
-        for h in obs.headers() {
-            e.ingest(h);
-        }
-        let mut out = Vec::new();
-        for now in (0..=until).step_by(20) {
-            if now == STOP {
-                e.end_input();
-            }
-            if back_after.is_some_and(|back| now == STOP + back) {
-                e.continue_input(now - STOP);
-                obs = LivePublisher::new(b'B', now);
-                for h in obs.headers() {
-                    e.ingest(h);
-                }
-            }
-            if now == STOP + changed_after {
-                e.set_delay_ms(new_delay_ms);
-            }
-            if now < STOP || back_after.is_some_and(|back| now >= STOP + back) {
-                for u in obs.until(now) {
-                    e.ingest(u);
-                }
-            }
-            for p in e.poll(now) {
-                if p.kind == PacketKind::Media {
-                    out.push((now, p));
-                }
-            }
-        }
-        (out, e)
-    }
-
-    /// A delay lowered around an OBS outage used to stay unreached for the rest of the
-    /// broadcast: the new publish joined after the old tail plus the whole outage.
-    // unit: needs frame-exact outage timing under an injected clock.
-    #[test]
-    fn a_delay_lowered_around_an_outage_is_reached_once_obs_is_back() {
-        for (delay, change, back) in [
-            (10_000, (4_000, 2_000), 5_000),
-            (10_000, (4_000, 5_000), 5_000),
-            (30_000, (10_000, 10_000), 15_000),
-            (10_000, (4_900, 0), 5_000),
-            // Turned off just before OBS stopped, with no keyframe left to cut to.
-            (10_000, (-100, 0), 5_000),
-            // Changed just after OBS returned, before its media could satisfy the delay.
-            (10_000, (5_100, 1_000), 5_000),
-            // Raised while viewers wait out the pause.
-            (5_000, (8_900, 8_000), 4_000),
-            // Raised later: the nearest keyframe that far back is before the outage.
-            (5_000, (12_400, 8_000), 4_500),
-        ] {
-            let target = change.1;
-            let (out, e) = outage(delay, change, Some(back), 90_000);
-            assert_monotonic(&out.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
-            let settled = 30_000 + back + target + 2 * GOP_MS;
-            let mut last = [i64::MIN; 2];
-            let mut seen = 0;
-            for (at, p) in out.iter().filter(|(at, _)| *at >= settled) {
-                let (tag, captured) = origin(p);
-                let lag = at - captured;
-                assert_eq!(
-                    tag, b'B',
-                    "{change:?}: the old tail is still airing at {at}"
-                );
-                assert!(
-                    (target - 50..=target + GOP_MS + 100).contains(&lag),
-                    "{change:?}: viewers get {lag} ms at {at}, asked for {target}"
-                );
-                let i = usize::from(p.track == Track::Audio);
-                assert!(captured > last[i], "{change:?}: replayed at {at}");
-                last[i] = captured;
-                seen += 1;
-            }
-            assert!(seen > 2_000, "{change:?}: output stopped, {seen} packets");
-            assert_eq!(e.stats().monotonic_corrections, 0);
-            assert_eq!(e.stats().timing_resets, 0);
-        }
-    }
-
-    /// Lowering the delay rounds to an older keyframe, which can sit behind what already aired.
-    // unit: sweeps the cut against the keyframe grid under an injected clock.
-    #[test]
-    fn lowering_the_delay_while_the_tail_drains_never_replays() {
-        for after in (100..9_500).step_by(300) {
-            for lower in 1..=9 {
-                let (out, _) = outage(10_000, (after, lower * 1_000), None, 45_000);
-                let mut last = i64::MIN;
-                for (at, p) in out.iter().filter(|(_, p)| p.track == Track::Video) {
-                    let captured = origin(p).1;
-                    assert!(
-                        captured > last,
-                        "to {lower} s after {after} ms: {captured} again at {at}, after {last}"
-                    );
-                    last = captured;
-                }
-                assert!(last >= 30_000 - 2 * VFRAME_MS, "the tail was cut at {last}");
-            }
-        }
     }
 
     fn origin_of_ingest(u: &Ingest) -> i64 {

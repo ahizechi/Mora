@@ -86,6 +86,10 @@ impl Alert {
                 format!("Ausgabe {name} ist wieder verbunden"),
                 "Die Übertragung läuft wieder.",
             ),
+            (Self::OutputBack(name), BrazilianPortuguese) => (
+                format!("A saída {name} voltou"),
+                "A transmissão foi retomada.",
+            ),
             (Self::OutputDropped(name), French) => (
                 format!("La sortie {name} est déconnectée"),
                 "Mora tente de reconnecter cette sortie.",
@@ -93,6 +97,10 @@ impl Alert {
             (Self::OutputDropped(name), German) => (
                 format!("Ausgabe {name} wurde getrennt"),
                 "Mora versucht, diese Ausgabe erneut zu verbinden.",
+            ),
+            (Self::OutputDropped(name), BrazilianPortuguese) => (
+                format!("A saída {name} foi desconectada"),
+                "O Mora está tentando reconectar esta saída.",
             ),
             (Self::InputStalled, French) => (
                 "OBS ne transmet plus".into(),
@@ -102,6 +110,10 @@ impl Alert {
                 "OBS sendet nicht mehr".into(),
                 "Seit fünf Sekunden ist kein Video eingegangen.",
             ),
+            (Self::InputStalled, BrazilianPortuguese) => (
+                "O OBS parou de enviar vídeo".into(),
+                "Nenhum vídeo chegou nos últimos cinco segundos.",
+            ),
             (Self::InputDropped, French) => (
                 "OBS ne transmet plus".into(),
                 "La connexion à OBS a été perdue pendant la diffusion.",
@@ -110,6 +122,10 @@ impl Alert {
                 "OBS sendet nicht mehr".into(),
                 "Die Verbindung zu OBS wurde während der Übertragung getrennt.",
             ),
+            (Self::InputDropped, BrazilianPortuguese) => (
+                "O OBS parou de enviar vídeo".into(),
+                "A conexão com o OBS caiu durante a transmissão.",
+            ),
             (Self::Test, French) => (
                 "Notification de test de Mora".into(),
                 "Cette notification émet un son bref.",
@@ -117,6 +133,10 @@ impl Alert {
             (Self::Test, German) => (
                 "Testmeldung von Mora".into(),
                 "Bei dieser Meldung ertönt ein kurzer Ton.",
+            ),
+            (Self::Test, BrazilianPortuguese) => (
+                "Alerta de teste do Mora".into(),
+                "Esta notificação reproduz um som curto.",
             ),
         }
     }
@@ -148,22 +168,24 @@ impl Manager {
         }
     }
     pub fn load(&mut self, path: PathBuf) {
-        self.settings = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                // Keep the damaged file: the next change would otherwise replace it.
-                let kept = path.with_extension("damaged.json");
-                let moved = std::fs::rename(&path, kept).is_ok();
-                tracing::warn!(moved, "alert settings could not be read; using defaults");
-                Settings::default()
-            }),
-            Err(_) => Settings::default(),
-        };
+        self.settings = std::fs::read(&path)
+            .ok()
+            .filter(|bytes| bytes.len() < 4096)
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         self.path = Some(path);
     }
     pub fn set(&mut self, settings: Settings) -> Result<(), String> {
         if let Some(path) = &self.path {
-            crate::files::write_json(path, &settings)
-                .map_err(|_| "Could not save alerts settings.")?;
+            std::fs::create_dir_all(path.parent().ok_or("Invalid app data location.")?)
+                .map_err(|_| "Could not create alerts settings folder.")?;
+            let temp = path.with_extension("json.tmp");
+            std::fs::write(
+                &temp,
+                serde_json::to_vec(&settings).map_err(|_| "Could not encode alert settings.")?,
+            )
+            .map_err(|_| "Could not save alerts settings.")?;
+            std::fs::rename(temp, path).map_err(|_| "Could not replace alerts settings.")?;
         }
         self.settings = settings;
         Ok(())
@@ -196,7 +218,7 @@ impl Manager {
                 entry.live = false;
                 entry.down_since = None;
                 entry.alerted = false;
-            } else if entry.live || crate::health::output_down(state) {
+            } else if entry.live || matches!(state.as_str(), "retrying" | "error" | "down") {
                 let since = entry.down_since.get_or_insert(now);
                 if now.saturating_duration_since(*since) >= Duration::from_secs(10)
                     && !entry.alerted
@@ -274,38 +296,6 @@ mod tests {
         assert!(alerts
             .observe(at(31000), true, true, Some(0), &target("live"))
             .is_empty());
-    }
-    #[test]
-    fn an_output_that_keeps_stalling_alerts_once() {
-        let epoch = Instant::now();
-        let mut alerts = Manager::new();
-        let mut sent = Vec::new();
-        for (at, state) in [
-            (0, "live"),
-            (4, "stalled"),
-            (12, "retrying"),
-            (16, "stalled"),
-            (25, "retrying"),
-            (40, "live"),
-        ] {
-            sent.extend(alerts.observe(
-                epoch + Duration::from_secs(at),
-                true,
-                true,
-                Some(0),
-                &target(state),
-            ));
-        }
-        assert!(
-            matches!(sent.as_slice(), [Alert::OutputDropped(_), ..]),
-            "the stall is one outage"
-        );
-        assert_eq!(
-            sent.iter()
-                .filter(|a| matches!(a, Alert::OutputDropped(_)))
-                .count(),
-            1
-        );
     }
     #[test]
     fn tail_and_idle_never_alert_but_a_connected_stall_does() {
