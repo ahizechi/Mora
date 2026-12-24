@@ -23,6 +23,16 @@ const UNUSED: &str = "unused";
 const READY: &str = "ready";
 const UNREACHABLE: &str = "unreachable";
 const IMAGE_MISSING: &str = "image_missing";
+/// Third-party emote providers.
+pub const PROVIDERS: [&str; 3] = ["7tv", "bttv", "ffz"];
+/// The providers a load could not fully reach.
+pub fn unreachable(status: &BTreeMap<String, String>) -> Vec<String> {
+    status
+        .iter()
+        .filter(|(_, state)| *state == UNREACHABLE)
+        .map(|(provider, _)| provider.clone())
+        .collect()
+}
 #[derive(Clone)]
 pub struct Emote {
     pub source: String,
@@ -107,26 +117,46 @@ pub struct Registry {
 }
 impl Registry {
     pub fn replace_kick_badges(&mut self, definitions: Vec<(u16, Url)>) -> Vec<super::Art> {
-        self.assets
-            .retain(|_, asset| asset.source != "kick" || asset.provider != "badge");
-        self.prune_requests();
-        definitions
+        let mut old = self.take_badges("kick");
+        let art = definitions
             .into_iter()
             .filter(|(_, url)| kick_badge_url(url))
             .take(8)
-            .map(|(months, url)| {
-                let key = streamshift_relay::gen_publish_token();
-                self.assets.insert(
-                    key.clone(),
-                    Asset {
-                        url,
-                        source: "kick".into(),
-                        provider: "badge",
-                    },
-                );
-                super::Art { months, image: key }
+            .map(|(months, url)| super::Art {
+                months,
+                image: self.badge("kick", url, &mut old),
             })
-            .collect()
+            .collect();
+        self.prune_requests();
+        art
+    }
+    /// Takes a platform's badge images out, by address.
+    fn take_badges(&mut self, source: &str) -> HashMap<Url, String> {
+        let mut old = HashMap::new();
+        self.assets.retain(|key, asset| {
+            let badge = asset.source == source && asset.provider == "badge";
+            if badge {
+                old.insert(asset.url.clone(), key.clone());
+            }
+            !badge
+        });
+        old
+    }
+    /// Adds a badge image. An address used before keeps its key, so messages already on screen
+    /// keep their badges.
+    fn badge(&mut self, source: &str, url: Url, old: &mut HashMap<Url, String>) -> String {
+        let key = old
+            .remove(&url)
+            .unwrap_or_else(streamshift_relay::gen_publish_token);
+        self.assets.insert(
+            key.clone(),
+            Asset {
+                url,
+                source: source.into(),
+                provider: "badge",
+            },
+        );
+        key
     }
     pub fn image_client(&mut self) -> Option<Client> {
         if self.image_http.is_none() {
@@ -138,30 +168,21 @@ impl Registry {
         &mut self,
         definitions: super::twitch_badges::Definitions,
     ) -> super::twitch_badges::Catalogue {
-        self.assets
-            .retain(|_, asset| asset.source != "twitch" || asset.provider != "badge");
-        self.prune_requests();
-        definitions
+        let mut old = self.take_badges("twitch");
+        let art = definitions
             .into_iter()
             .map(|(identity, definition)| {
-                let key = streamshift_relay::gen_publish_token();
-                self.assets.insert(
-                    key.clone(),
-                    Asset {
-                        url: definition.url,
-                        source: "twitch".into(),
-                        provider: "badge",
-                    },
-                );
                 (
                     identity,
                     super::twitch_badges::Art {
-                        image: key,
+                        image: self.badge("twitch", definition.url, &mut old),
                         title: definition.title,
                     },
                 )
             })
-            .collect()
+            .collect();
+        self.prune_requests();
+        art
     }
     pub fn new() -> Self {
         Self {
@@ -191,15 +212,53 @@ impl Registry {
         self.status.retain(|key, _| !key.starts_with(&prefix));
         self.prune_requests();
     }
-    pub fn clear_providers(&mut self, source: &str) {
-        self.names.retain(|(s, _), _| s != source);
-        self.assets.retain(|_, asset| {
-            asset.source != source || !["7tv", "bttv", "ffz"].contains(&asset.provider)
-        });
-        for provider in ["7tv", "bttv", "ffz"] {
+    /// What each provider last reported, dropped while a new load runs.
+    pub fn forget_status(&mut self, source: &str) {
+        for provider in PROVIDERS {
             self.status.remove(&format!("{source}.{provider}"));
         }
+    }
+    /// Swaps in a load's emotes, provider by provider. One that could not be fully reached keeps
+    /// the emotes it already had.
+    pub fn replace_providers(
+        &mut self,
+        source: &str,
+        emotes: Vec<Emote>,
+        status: BTreeMap<String, String>,
+    ) {
+        let kept: Vec<&str> = PROVIDERS
+            .into_iter()
+            .filter(|provider| match status.get(*provider) {
+                Some(state) => {
+                    state == UNREACHABLE
+                        && self
+                            .assets
+                            .values()
+                            .any(|a| a.source == source && a.provider == *provider)
+                }
+                None => true,
+            })
+            .collect();
+        let replaced = |provider: &str| PROVIDERS.contains(&provider) && !kept.contains(&provider);
+        self.names.retain(|(s, _), group| {
+            if s == source {
+                group.retain(|item| !replaced(item.1));
+            }
+            !group.is_empty()
+        });
+        self.assets
+            .retain(|_, asset| asset.source != source || !replaced(asset.provider));
         self.prune_requests();
+        for emote in emotes {
+            if replaced(emote.provider) {
+                self.add(emote);
+            }
+        }
+        self.status.extend(
+            status
+                .into_iter()
+                .map(|(provider, state)| (format!("{source}.{provider}"), state)),
+        );
     }
     fn prune_requests(&mut self) {
         self.loading
@@ -227,12 +286,6 @@ impl Registry {
         let group = self.names.entry((emote.source, emote.name)).or_default();
         group.push((key, emote.provider, emote.zero_width, emote.rank));
         group.sort_by_key(|item| item.3);
-    }
-    pub fn add_all(&mut self, emotes: Vec<Emote>, status: BTreeMap<String, String>) {
-        for emote in emotes {
-            self.add(emote);
-        }
-        self.status.extend(status);
     }
     fn native_key(&self, source: &str, id: &str) -> Option<String> {
         if !valid_native_emote_id(id) {
@@ -807,7 +860,14 @@ fn expected_shape(provider: &str, rank: u8, value: &Value) -> bool {
             if rank == 3 {
                 value["emotes"].is_array()
             } else {
-                value["emote_set"]["emotes"].is_array()
+                // A linked channel without a set answers null, and an empty set leaves `emotes` out.
+                match value.get("emote_set") {
+                    Some(Value::Null) => true,
+                    Some(set) => {
+                        set["emotes"].is_array() || set["emotes"].is_null() && set["id"].is_string()
+                    }
+                    None => false,
+                }
             }
         }
         "bttv" => {
@@ -1351,6 +1411,26 @@ mod tests {
         .await;
         assert_eq!(emotes.len(), 3, "global emotes still load");
         assert!(status.values().all(|value| value == READY), "{status:?}");
+        // So do a linked 7TV channel with no set chosen and one whose set is empty.
+        for reply in [
+            serde_json::json!({"id":"1","emote_set":null}),
+            serde_json::json!({"id":"1","emote_set":{"id":"ABC","emote_count":0}}),
+        ] {
+            let (_, status) = load_with("twitch", "123", &enabled, |url| {
+                let reply = reply.clone();
+                async move {
+                    Some(if url.contains("7tv.io/v3/emote-sets/global") {
+                        serde_json::json!({"emotes":[]})
+                    } else if url.contains("7tv.io/v3/users/") {
+                        reply
+                    } else {
+                        Value::Null
+                    })
+                }
+            })
+            .await;
+            assert_eq!(status["7tv"], READY);
+        }
         // A global endpoint that 404s is a real failure.
         let (_, status) = load_with("twitch", "123", &enabled, |_url| async {
             Some(Value::Null)
@@ -1379,8 +1459,67 @@ mod tests {
         let service = super::super::Service::new();
         let mut feed = service.feed.lock().await;
         feed.push("twitch", "one", "viewer", "Viewer", "chat keeps flowing");
-        feed.emotes.add_all(emotes, status);
+        feed.emotes.replace_providers("twitch", emotes, status);
         assert_eq!(feed.snapshot.messages[0].text, "chat keeps flowing");
+    }
+    #[test]
+    fn a_provider_that_goes_down_keeps_the_emotes_it_already_had() {
+        let mut registry = Registry::new();
+        let emote = |provider, name: &str| Emote {
+            source: "twitch".into(),
+            provider,
+            name: name.into(),
+            url: Url::parse("https://cdn.7tv.app/emote/1/1x.webp").unwrap(),
+            zero_width: false,
+            rank: 0,
+        };
+        let status = |seven: &str, bttv: &str| {
+            BTreeMap::from([
+                ("7tv".to_owned(), seven.to_owned()),
+                ("bttv".to_owned(), bttv.to_owned()),
+                ("ffz".to_owned(), READY.to_owned()),
+            ])
+        };
+        let names = |registry: &Registry| {
+            let mut names: Vec<_> = registry
+                .names
+                .keys()
+                .map(|(_, name)| name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        registry.replace_providers(
+            "twitch",
+            vec![emote("7tv", "Seven"), emote("bttv", "Better")],
+            status(READY, READY),
+        );
+        registry.forget_status("twitch");
+        registry.replace_providers(
+            "twitch",
+            vec![emote("bttv", "Newer")],
+            status(UNREACHABLE, READY),
+        );
+        assert_eq!(names(&registry), ["Newer", "Seven"]);
+        assert_eq!(registry.assets.len(), 2, "replaced images are dropped");
+        assert_eq!(registry.status["twitch.7tv"], UNREACHABLE);
+        registry.replace_providers("twitch", vec![], status(OFF, READY));
+        assert!(names(&registry).is_empty());
+    }
+    #[test]
+    fn a_reloaded_badge_keeps_its_image_so_shown_messages_keep_it() {
+        let mut registry = Registry::new();
+        let url = |id: &str| {
+            Url::parse(&format!(
+                "https://files.kick.com/channel_subscriber_badges/{id}/original"
+            ))
+            .unwrap()
+        };
+        let first = registry.replace_kick_badges(vec![(1, url("1")), (3, url("2"))]);
+        let again = registry.replace_kick_badges(vec![(1, url("1")), (3, url("9"))]);
+        assert_eq!(first[0].image, again[0].image);
+        assert_ne!(first[1].image, again[1].image);
+        assert_eq!(registry.assets.len(), 2);
     }
     #[tokio::test]
     async fn image_client_sends_no_credentials_and_rejects_redirects() {

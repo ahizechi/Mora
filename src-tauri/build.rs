@@ -35,7 +35,7 @@ fn build_embedded_pages() {
         !locale.to_ascii_lowercase().contains("</script"),
         "an embedded localisation script contains a closing script tag"
     );
-    for code in ["es", "fr", "de", "pt-BR"] {
+    for code in ["es", "fr", "de"] {
         let catalogue = read(&format!("../ui/locales/{code}.js"));
         assert!(
             !catalogue.to_ascii_lowercase().contains("</script"),
@@ -57,16 +57,32 @@ fn build_embedded_pages() {
         .replace("__GEIST_FONT__", &font)
         .replace("__CHAT_STYLE__", &read("../ui/chat-view.css"))
         .replace("__CHAT_RENDERER__", &renderer);
-    let dock = read("src/audience/dock.html")
+    // The font goes in after the shared styles, which name it. waiting.html is written to disk
+    // with the font's own address, so it keeps the placeholder.
+    let shared = read("src/audience/dock-shared.css");
+    let script = read("src/audience/dock-shared.js");
+    let surface = |path: &str| {
+        read(path)
+            .replace("__DOCK_SHARED__", &shared)
+            .replace("__DOCK_SCRIPT__", &script)
+    };
+    let dock = surface("src/audience/dock.html")
         .replace("__GEIST_FONT__", &font)
         .replace("__CHAT_PRESENTATION__", &presentation);
-    let expired = read("src/audience/expired.html").replace("__GEIST_FONT__", &font);
+    let viewers = surface("src/audience/viewers.html")
+        .replace("__GEIST_FONT__", &font)
+        .replace("__CHAT_PRESENTATION__", &presentation);
+    let expired = surface("src/audience/expired.html").replace("__GEIST_FONT__", &font);
     for (name, page) in [
-        ("overlay.html", read("src/overlay.html")),
+        (
+            "overlay.html",
+            read("src/overlay.html").replace("__GEIST_FONT__", &font),
+        ),
         ("audience.html", audience),
         ("dock.html", dock),
+        ("viewers.html", viewers),
         ("expired.html", expired),
-        ("waiting.html", read("src/audience/waiting.html")),
+        ("waiting.html", surface("src/audience/waiting.html")),
     ] {
         check_language(name, &page);
         fs::write(

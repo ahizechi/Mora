@@ -61,8 +61,18 @@ pub(crate) struct Broadcast {
     retired_losses: Losses,
     input_drop_seq: u64,
     last_end: Option<InputEnd>,
+    /// The limit the last delay change was given. An input that joins this show later has an
+    /// empty ring, so it cannot tell that the other one has no room for the chosen delay.
+    delay_limit_ms: Option<i64>,
 }
 impl Broadcast {
+    pub fn limit_delay(&mut self, limit_ms: i64) {
+        self.delay_limit_ms = Some(limit_ms);
+    }
+    /// The limit an input about to [`join`](Self::join) must keep; none when it starts a show.
+    pub fn joining_delay_limit(&self) -> Option<i64> {
+        self.delay_limit_ms.filter(|_| self.active.contains(&true))
+    }
     pub fn join(&mut self, input: Orientation, generation: u64, old_losses: Losses) {
         let i = index(input);
         if !self.active.iter().any(|a| *a) {
@@ -148,6 +158,8 @@ impl Broadcast {
         } else {
             0
         };
+        // Each input lowers its own delay; report the shortest one still running.
+        out.lowered_to_ms = inputs.iter().filter_map(|(_, s)| s.lowered_to_ms).min();
         out.forced_cuts = self.total.cuts;
         out.timing_resets = self.total.resets;
         out.timing_reset_ms = self.total.reset_ms;

@@ -1,11 +1,27 @@
 //! Narrow OBS Custom Browser Dock edit. OBS owns this INI file; touch one JSON value
 //! only while OBS is closed, keep a backup, and replace the file from a sibling temp.
+use crate::files::atomic_replace;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::flavour::DOCK_UUID;
+
+/// One of Mora's OBS docks: its title in OBS and its stable id in OBS's own spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    title: &'static str,
+    uuid: &'static str,
+}
+pub(super) const CHAT: Entry = Entry {
+    title: crate::flavour::DOCK_TITLE,
+    uuid: DOCK_UUID,
+};
+pub(super) const VIEWERS: Entry = Entry {
+    title: crate::flavour::VIEWERS_DOCK_TITLE,
+    uuid: crate::flavour::VIEWERS_DOCK_UUID,
+};
 
 fn obs_uuid(value: &str) -> String {
     value
@@ -69,25 +85,37 @@ pub(super) fn config_root(appdata: &Path) -> PathBuf {
     let Ok(text) = fs::read_to_string(default.join("global.ini")) else {
         return default;
     };
-    let mut section = false;
+    match ini_value(&text, "Locations", "Configuration") {
+        Some(value) => located(&value).unwrap_or(default),
+        None => default,
+    }
+}
+
+/// `obs-studio` inside a folder named in `[Locations]`, when OBS would use that folder.
+pub(super) fn located(value: &str) -> Option<PathBuf> {
+    let location = PathBuf::from(value);
+    (!location.as_os_str().is_empty() && location.is_dir()).then(|| location.join("obs-studio"))
+}
+
+/// The first value of `key` in `[section]`, unescaped as libobs reads it.
+pub(super) fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
+    let mut inside = false;
     for line in text.lines() {
         let trimmed = line.trim().trim_start_matches('\u{feff}');
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed.eq_ignore_ascii_case("[Locations]");
-            continue;
-        }
-        let Some((key, value)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if section && key.trim().eq_ignore_ascii_case("Configuration") {
-            let location = PathBuf::from(ini_unescape(value.trim()));
-            if !location.as_os_str().is_empty() && location.is_dir() {
-                return location.join("obs-studio");
+        if let Some(name) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            inside = name.eq_ignore_ascii_case(section);
+        } else if inside {
+            if let Some((found, value)) = trimmed.split_once('=') {
+                if found.trim().eq_ignore_ascii_case(key) {
+                    return Some(ini_unescape(value.trim()));
+                }
             }
-            return default;
         }
     }
-    default
+    None
 }
 
 /// A portable OBS keeps its settings in `<OBS folder>\config`, where the OBS folder holds
@@ -159,7 +187,7 @@ pub(super) fn ini_path(root: &Path) -> PathBuf {
 
 /// The edited INI text (None when the dock is already current) and whether any entry of
 /// Mora's was found.
-fn update_text(input: &str, url: &str) -> Result<(Option<String>, bool), String> {
+fn update_text(input: &str, url: &str, entry: Entry) -> Result<(Option<String>, bool), String> {
     let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = input.split('\n').map(str::to_owned).collect();
     let mut section = false;
@@ -192,12 +220,12 @@ fn update_text(input: &str, url: &str) -> Result<(Option<String>, bool), String>
     } else {
         Vec::new()
     };
-    // Ours is the stable UUID in any spelling, or any entry pointing at this waiting page
-    // (a hand-added dock or an older token). Keep one; OBS keys dock layout by title, so
+    // Ours is the entry's stable UUID in any spelling, or any entry pointing at its waiting
+    // page (a hand-added dock or an older token). Keep one; OBS keys dock layout by title, so
     // a second "Mora chat" would collide.
     let page = url.split('?').next().unwrap_or(url);
     let ours = |item: &Value| {
-        item["uuid"].as_str().map(obs_uuid).as_deref() == Some(DOCK_UUID)
+        item["uuid"].as_str().map(obs_uuid).as_deref() == Some(entry.uuid)
             || item["url"].as_str().is_some_and(|other| {
                 other
                     .split('?')
@@ -205,7 +233,7 @@ fn update_text(input: &str, url: &str) -> Result<(Option<String>, bool), String>
                     .is_some_and(|other| other.eq_ignore_ascii_case(page))
             })
     };
-    let wanted = json!({"title":crate::flavour::DOCK_TITLE,"url":url,"uuid":DOCK_UUID});
+    let wanted = json!({"title":entry.title,"url":url,"uuid":entry.uuid});
     let before = docks.len();
     let first = docks.iter().position(&ours);
     let found = first.is_some();
@@ -264,29 +292,46 @@ fn update_text(input: &str, url: &str) -> Result<(Option<String>, bool), String>
     Ok((Some(text), found))
 }
 
-fn atomic_replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = path.with_extension(format!(
-        "mora-{}.tmp",
-        streamshift_relay::gen_publish_token()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+/// Copies one of OBS's own files beside itself before Mora changes it. An earlier backup is
+/// never replaced, so the settings from before Mora stay; an identical one is not repeated.
+pub(super) fn back_up(path: &Path) -> Result<(), String> {
+    const FAILED: &str = "Could not back up OBS settings.";
+    let bytes = fs::read(path).map_err(|_| FAILED)?;
+    let kind = path
+        .extension()
+        .and_then(|kind| kind.to_str())
+        .unwrap_or("txt");
+    for number in 1..1000 {
+        let copy = path.with_extension(match number {
+            1 => format!("mora-backup.{kind}"),
+            n => format!("mora-backup-{n}.{kind}"),
+        });
+        match OpenOptions::new().write(true).create_new(true).open(&copy) {
+            Ok(mut file) => {
+                return file
+                    .write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|_| {
+                        drop(file);
+                        let _ = fs::remove_file(&copy);
+                        FAILED.into()
+                    });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::read(&copy).is_ok_and(|kept| kept == bytes) {
+                    return Ok(());
+                }
+            }
+            Err(_) => break,
+        }
     }
-    result
+    Err(FAILED.into())
 }
 
 pub(super) fn add_with(
     root: &Path,
     url: &str,
+    entry: Entry,
     obs_running: impl FnOnce() -> Result<bool, String>,
     replace: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
 ) -> Result<AddResult, String> {
@@ -302,7 +347,7 @@ pub(super) fn add_with(
         Vec::new()
     };
     let text = std::str::from_utf8(&original).map_err(|_| "OBS settings are not UTF-8.")?;
-    let (updated, _) = update_text(text, url)?;
+    let (updated, _) = update_text(text, url, entry)?;
     let Some(updated) = updated else {
         return Ok(AddResult::AlreadyAdded);
     };
@@ -310,22 +355,21 @@ pub(super) fn add_with(
         return Ok(AddResult::ObsOpen);
     }
     if path.exists() {
-        let backup = path.with_extension("mora-backup.ini");
-        fs::copy(&path, backup).map_err(|_| "Could not back up OBS settings.")?;
+        back_up(&path)?;
     }
     replace(&path, updated.as_bytes()).map_err(|_| "Could not update OBS settings.")?;
     Ok(AddResult::Added)
 }
 
 /// Read-only, so safe while OBS runs: OBS rewrites the file only when it exits.
-pub(super) fn presence(root: &Path, url: &str) -> Result<Presence, String> {
+pub(super) fn presence(root: &Path, url: &str, entry: Entry) -> Result<Presence, String> {
     let path = ini_path(root);
     if !path.exists() {
         return Ok(Presence::Missing);
     }
     let original = fs::read(&path).map_err(|_| "Could not read OBS settings.")?;
     let text = std::str::from_utf8(&original).map_err(|_| "OBS settings are not UTF-8.")?;
-    Ok(match update_text(text, url)? {
+    Ok(match update_text(text, url, entry)? {
         (None, _) => Presence::Current,
         (Some(_), true) => Presence::Outdated,
         (Some(_), false) => Presence::Missing,
@@ -335,21 +379,23 @@ pub(super) fn presence(root: &Path, url: &str) -> Result<Presence, String> {
 pub(super) fn add(
     root: &Path,
     url: &str,
+    entry: Entry,
     obs_running: impl FnOnce() -> Result<bool, String>,
 ) -> Result<AddResult, String> {
-    add_with(root, url, obs_running, atomic_replace)
+    add_with(root, url, entry, obs_running, atomic_replace)
 }
 
 pub(super) fn add_to_observed_install(
     appdata: &Path,
     url: &str,
+    entry: Entry,
     mut observe: impl FnMut() -> (Result<bool, String>, Option<PathBuf>),
 ) -> Result<AddResult, String> {
     let (running, exe) = observe();
     let root = settings_root(appdata, exe.as_deref());
     // Resolving a portable install and preparing the INI can take time.
     // Recheck a closed OBS immediately before add backs up and writes the file.
-    add(&root, url, || match running {
+    add(&root, url, entry, || match running {
         Ok(false) => observe().0,
         other => other,
     })
@@ -378,7 +424,7 @@ mod tests {
         fs::write(&backup, "Keep previous backup").unwrap();
 
         let mut open = false;
-        let result = add_to_observed_install(&appdata, "file:///dock.html", || {
+        let result = add_to_observed_install(&appdata, "file:///dock.html", CHAT, || {
             let running = open;
             open = true;
             (Ok(running), None)
@@ -399,7 +445,7 @@ mod tests {
         let other = json!({"title":"Other","url":"https://example.invalid","uuid":"other-id"});
         fs::write(&global, format!("[General]\r\nName=Streamer\r\n[BasicWindow]\r\nExtraBrowserDocks=[{other}]\r\nKeep=1\r\n")).unwrap();
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         let edited = fs::read_to_string(&global).unwrap();
@@ -414,11 +460,11 @@ mod tests {
         assert_eq!(docks[0], other);
         assert_eq!(docks[1]["url"], "file:///dock.html?token=one");
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::AlreadyAdded
         );
         assert_eq!(
-            add(&root, "file:///dock.html?token=two", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=two", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         let updated = fs::read_to_string(&global).unwrap();
@@ -430,11 +476,16 @@ mod tests {
                 .filter_map(Result::ok)
                 .filter(|entry| entry.path().to_string_lossy().contains("mora-backup"))
                 .count(),
-            1
+            2
         );
-        assert!(fs::read_to_string(global.with_extension("mora-backup.ini"))
-            .unwrap()
-            .contains("token=one"));
+        // The first backup holds the file from before Mora; the next one, the one it changed.
+        let first = fs::read_to_string(global.with_extension("mora-backup.ini")).unwrap();
+        assert!(first.contains("Name=Streamer") && !first.contains("token="));
+        assert!(
+            fs::read_to_string(global.with_extension("mora-backup-2.ini"))
+                .unwrap()
+                .contains("token=one")
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -446,20 +497,21 @@ mod tests {
         fs::write(&user, "[General]\nKeep=yes\n").unwrap();
         assert_eq!(ini_path(&root), user);
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(true)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(true)).unwrap(),
             AddResult::ObsOpen
         );
         assert_eq!(fs::read_to_string(&user).unwrap(), "[General]\nKeep=yes\n");
         assert!(add_with(
             &root,
             "file:///dock.html?token=one",
+            CHAT,
             || Ok(false),
             |_, _| Err(io::Error::other("fixture failure"))
         )
         .is_err());
         assert_eq!(fs::read_to_string(&user).unwrap(), "[General]\nKeep=yes\n");
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         assert_eq!(
@@ -471,11 +523,11 @@ mod tests {
             .contains("ExtraBrowserDocks="));
         // A current dock needs no write, so OBS may stay open; a changed link still waits.
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(true)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(true)).unwrap(),
             AddResult::AlreadyAdded
         );
         assert_eq!(
-            add(&root, "file:///dock.html?token=two", || Ok(true)).unwrap(),
+            add(&root, "file:///dock.html?token=two", CHAT, || Ok(true)).unwrap(),
             AddResult::ObsOpen
         );
         assert!(fs::read_to_string(&user).unwrap().contains("token=one"));
@@ -502,7 +554,10 @@ mod tests {
         )
         .unwrap();
         let fresh = format!("{page}?token=new");
-        assert_eq!(add(&root, &fresh, || Ok(false)).unwrap(), AddResult::Added);
+        assert_eq!(
+            add(&root, &fresh, CHAT, || Ok(false)).unwrap(),
+            AddResult::Added
+        );
         let text = fs::read_to_string(&global).unwrap();
         let saved: Vec<Value> = serde_json::from_str(
             text.lines()
@@ -519,8 +574,50 @@ mod tests {
         );
         // Unchanged after that, even with OBS open.
         assert_eq!(
-            add(&root, &fresh, || Ok(true)).unwrap(),
+            add(&root, &fresh, CHAT, || Ok(true)).unwrap(),
             AddResult::AlreadyAdded
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn the_viewers_dock_sits_beside_the_chat_dock() {
+        let root = root();
+        let path = root.join("global.ini");
+        fs::write(&path, "").unwrap();
+        let chat = "file:///data/dock.html?token=one";
+        let viewers = "file:///data/viewers.html?token=one";
+        assert_eq!(
+            add(&root, chat, CHAT, || Ok(false)).unwrap(),
+            AddResult::Added
+        );
+        assert_eq!(
+            presence(&root, viewers, VIEWERS).unwrap(),
+            Presence::Missing
+        );
+        assert_eq!(
+            add(&root, viewers, VIEWERS, || Ok(false)).unwrap(),
+            AddResult::Added
+        );
+        assert_eq!(presence(&root, chat, CHAT).unwrap(), Presence::Current);
+        assert_eq!(
+            presence(&root, viewers, VIEWERS).unwrap(),
+            Presence::Current
+        );
+        assert_eq!(
+            add(&root, viewers, VIEWERS, || Ok(true)).unwrap(),
+            AddResult::AlreadyAdded
+        );
+        let text = fs::read_to_string(path).unwrap();
+        let docks: Vec<Value> = serde_json::from_str(&ini_unescape(
+            text.lines().nth(1).unwrap().split_once('=').unwrap().1,
+        ))
+        .unwrap();
+        assert_eq!(
+            docks,
+            vec![
+                json!({"title":crate::flavour::DOCK_TITLE,"url":chat,"uuid":DOCK_UUID}),
+                json!({"title":crate::flavour::VIEWERS_DOCK_TITLE,"url":viewers,"uuid":crate::flavour::VIEWERS_DOCK_UUID}),
+            ]
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -530,7 +627,7 @@ mod tests {
         let path = root.join("global.ini");
         fs::write(&path, "").unwrap();
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         let text = fs::read_to_string(path).unwrap();
@@ -547,7 +644,7 @@ mod tests {
             "[General]\r\nOther=keep\r\n[BasicWindow]\r\nTheme=dark\r\n",
         )
         .unwrap();
-        add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap();
+        add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap();
         let edited = fs::read_to_string(&path).unwrap();
         assert!(edited.starts_with("[General]\r\nOther=keep\r\n[BasicWindow]\r\nTheme=dark\r\n"));
         assert!(!edited.contains("\r\r\n"));
@@ -567,7 +664,7 @@ mod tests {
             .replace('\\', "\\\\");
         fs::write(&path, format!("[BasicWindow]\nExtraBrowserDocks={saved}\n")).unwrap();
         assert_eq!(
-            add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         let line = fs::read_to_string(&path)
@@ -588,22 +685,22 @@ mod tests {
         let root = root();
         let path = root.join("user.ini");
         assert_eq!(
-            presence(&root, "file:///dock.html?token=one").unwrap(),
+            presence(&root, "file:///dock.html?token=one", CHAT).unwrap(),
             Presence::Missing
         );
         fs::write(&path, "[BasicWindow]\nExtraBrowserDocks=[]\n").unwrap();
         assert_eq!(
-            presence(&root, "file:///dock.html?token=one").unwrap(),
+            presence(&root, "file:///dock.html?token=one", CHAT).unwrap(),
             Presence::Missing
         );
-        add(&root, "file:///dock.html?token=one", || Ok(false)).unwrap();
+        add(&root, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap();
         let written = fs::read(&path).unwrap();
         assert_eq!(
-            presence(&root, "file:///dock.html?token=one").unwrap(),
+            presence(&root, "file:///dock.html?token=one", CHAT).unwrap(),
             Presence::Current
         );
         assert_eq!(
-            presence(&root, "file:///dock.html?token=two").unwrap(),
+            presence(&root, "file:///dock.html?token=two", CHAT).unwrap(),
             Presence::Outdated
         );
         assert_eq!(fs::read(&path).unwrap(), written);
@@ -672,7 +769,7 @@ mod tests {
         let target = settings_root(&appdata, Some(&exe));
         assert_eq!(target, portable);
         assert_eq!(
-            add(&target, "file:///dock.html?token=one", || Ok(false)).unwrap(),
+            add(&target, "file:///dock.html?token=one", CHAT, || Ok(false)).unwrap(),
             AddResult::Added
         );
         assert!(fs::read_to_string(portable.join("user.ini"))
@@ -683,7 +780,7 @@ mod tests {
             "[BasicWindow]\nExtraBrowserDocks=[]\n"
         );
         assert_eq!(
-            presence(&target, "file:///dock.html?token=one").unwrap(),
+            presence(&target, "file:///dock.html?token=one", CHAT).unwrap(),
             Presence::Current
         );
         // Without a known OBS, or with an installed one, the %APPDATA% settings stay the target.

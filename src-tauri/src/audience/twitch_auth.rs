@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const CREDENTIAL: &str = "twitch-badges-refresh-v1";
+pub(super) const CREDENTIAL: &str = "twitch-badges-refresh-v1";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// Why checking or refreshing the sign-in failed. Expired and unverified sign-ins are
@@ -250,6 +250,10 @@ impl TwitchAuth {
         let (status, value) = Self::read(response).await?;
         if status == 401 {
             return Err(AuthError::Expired);
+        }
+        // Twitch having trouble says nothing about the sign-in, so it is kept and checked later.
+        if status == 429 || status >= 500 {
+            return Err("Could not check Twitch sign-in right now.".into());
         }
         if status != 200 || value["client_id"].as_str() != Some(self.id) {
             return Err(AuthError::Unverified);
@@ -684,6 +688,36 @@ mod tests {
             .contains("expired-fixture-refresh"));
         assert_eq!(memory.load().unwrap(), None);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn twitch_trouble_keeps_the_sign_in() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        for code in [429, 500, 503] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 4096];
+                assert!(socket.read(&mut request).await.unwrap() > 0);
+                socket.write_all(format!("HTTP/1.1 {code} Busy\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+            });
+            let memory = Arc::new(Memory(StdMutex::new(Some("fixture-refresh".into()))));
+            let mut auth = TwitchAuth::new();
+            auth.id = "fixtureclientid123456789012345";
+            auth.base = format!("http://{address}");
+            auth.store = memory.clone();
+            {
+                let mut session = auth.session.lock().await;
+                auth.load(&mut session).await.unwrap();
+                session.access = "fixture-access".into();
+                session.login = "fixture".into();
+                session.access_until = now() + 7200;
+            }
+            assert_eq!(auth.status().await.state, "signed_in", "{code}");
+            assert_eq!(memory.load().unwrap().as_deref(), Some("fixture-refresh"));
+            server.await.unwrap();
+        }
     }
 
     #[test]

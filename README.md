@@ -23,9 +23,6 @@ OBS  ──►  Mora (holds it for the delay you choose)  ──►  Twitch · Y
   <img src="images/languages.png" alt="Mora's Live screen in Spanish with a 30 second delay" width="49%">
 </p>
 
-The pictures on this page show Mora 4.0, the next version. The download is 3.1.0 for now, and it
-updates itself when 4.0 is out.
-
 ## Download
 
 **[Download Mora for Windows](https://github.com/ahizechi/Mora/releases/latest)**, then run the
@@ -72,7 +69,8 @@ Add up to 8 outputs: Twitch, YouTube, TikTok, Kick, or any RTMP or RTMPS server.
 has its own settings, and you can switch it on or off while you're live. TikTok through Streamlabs
 is the exception: change that one before you stream. Switching an output on starts Mora if it isn't
 already running. If one platform drops, the others keep going and Mora keeps
-reconnecting the one that dropped. Outputs and Health show what went wrong.
+reconnecting the one that dropped. Outputs and Health show what went wrong, and Outputs shows
+about how much upload speed you need.
 
 <p>
   <img src="images/outputs.png" alt="Outputs: Twitch, YouTube, TikTok and Kick, all live, with TikTok in vertical" width="49%">
@@ -83,7 +81,7 @@ reconnecting the one that dropped. Outputs and Health show what went wrong.
 
 Stream a 9:16 vertical video alongside your normal one, using the free
 [Aitum Vertical](https://github.com/Aitum/obs-vertical-canvas/releases) plugin for OBS. The same
-delay control drives both videos. The vertical video checklist in Setup connects to OBS, checks
+delay control drives both videos. **Vertical video** in Setup has a checklist: it connects to OBS, checks
 that Aitum is installed, and gives you the server and key to paste into Aitum's stream
 settings. It then confirms that the vertical stream is reaching Mora.
 
@@ -103,6 +101,9 @@ Read Twitch, YouTube, TikTok and Kick chat together:
 Super Chats, subscriptions, gifts, badges, and 7TV, BetterTTV and FrankerFaceZ emotes all show
 up. You can hide people, highlight words and choose what appears on stream.
 
+A second OBS dock shows your **viewers**, in total and on each platform. Twitch, YouTube, TikTok
+and Kick each have their own count.
+
 <p>
   <img src="images/chat.png" alt="Chat: Twitch, YouTube, TikTok and Kick chats connected" width="49%">
   <img src="images/chat-dock.png" alt="The chat dock with messages from four platforms, and the viewers dock with a total and a count for each" width="49%">
@@ -119,10 +120,14 @@ shows chat from the platforms you choose. Add either one to any OBS scene as a b
 ### Health, shortcuts and alerts
 
 - **Health:** one page shows every output, input and chat, and tells you what to do when one
-  isn't working. It also keeps a summary of your last stream.
+  isn't working. **Last stream** has a timeline of drops and delay changes, and your average and
+  highest viewers.
 - **Shortcuts:** keyboard shortcuts for a 30 s, 60 s or 2 min delay, going back to live and
-  skipping ahead. They work with a Stream Deck too.
+  skipping ahead. They work with a Stream Deck too. None are set on a new install: choose your
+  own in **Settings → Shortcuts**.
 - **Alerts:** sounds and Windows notifications when an output drops or OBS stops sending.
+- **Out of the way:** Mora can start with Windows and keep running in the system tray.
+- **Your data:** back up and restore your settings, or delete everything Mora saved on your PC.
 
 <p>
   <img src="images/health.png" alt="Health: landscape and vertical video arriving, four outputs live and four chats connected" width="49%">
@@ -131,16 +136,17 @@ shows chat from the platforms you choose. Add either one to any OBS scene as a b
 
 ### Your colours
 
-Pick a theme and an accent colour, or mix your own, in **Settings → Appearance**.
+Use System, Light or Dark mode, and pick a theme and an accent colour or mix your own, in
+**Settings → Appearance**.
 
 <p>
   <img src="images/appearance.png" alt="Appearance settings with themes, accents and a preview" width="49%">
   <img src="images/live-slate.png" alt="Mora's Live screen in the Slate theme with the Sky accent" width="49%">
 </p>
 
-### Five languages
+### Four languages
 
-English, Español, Français, Deutsch and Português (Brasil). Pick one in **Settings → General**.
+English, Español, Français and Deutsch. Pick one in **Settings → General**.
 It covers the window, alerts, the chat dock, the overlays and the setup guide.
 
 ### Your stream, untouched
@@ -153,9 +159,9 @@ It covers the window, alerts, the chat dock, the overlays and the setup guide.
 
 ## Get started
 
-1. **Send OBS to Mora.** Open Mora's **Setup** tab. In OBS, go to Settings → Stream, set
-   Service to *Custom*, and paste the server and key that Setup shows. Streamlabs Desktop works
-   the same way.
+1. **Send OBS to Mora.** Open Mora's **Setup** tab and choose **Send OBS to Mora**. Close OBS and
+   press **Set up OBS for me**, or do it yourself: in OBS, go to Settings → Stream, set Service to
+   *Custom*, and paste the server and key that Mora shows. In Streamlabs Desktop, paste them yourself.
 2. **Check your OBS settings.** Turn **Enhanced Broadcasting** off, and use H.264 video, AAC
    audio, CBR and a 2-second keyframe interval.
 3. **Add where you stream.** Open **Outputs**, press **Add output**, pick the platform and paste
@@ -182,7 +188,7 @@ it as `setup-guide.html`.
 - **Something not working?** Open **Health**. It says what's wrong and what to do next.
 - **Want to chat or ask something?** Join the [Discord server](https://discord.gg/JtQRMeSfvD).
 - **Found a problem?** [Open an issue](https://github.com/ahizechi/Mora/issues). If it helps, include
-  the report from **Settings → About → Support report**. Mora removes your keys from it,
+  the report from **Settings → About → Report a problem**. Mora removes your keys from it,
   but issues are public, so read it before you post.
 - **What changed?** Open **Settings → About → What's new**, or see the
   [releases](https://github.com/ahizechi/Mora/releases).
@@ -202,14 +208,13 @@ Then:
 ```powershell
 git clone https://github.com/ahizechi/Mora.git
 cd Mora
-cargo tauri build --no-sign
+cargo tauri build
 ```
 
 The app is `target\release\mora.exe`, and its installer is in `target\release\bundle\nsis`.
-`--no-sign` is needed because only official releases are signed for updates. Run the tests with
-`cargo test --workspace`.
+Run the tests with `cargo test --workspace`.
 
-- The code here is the latest release, 3.1.0. [CHANGELOG.md](CHANGELOG.md) lists what changed in
+- The code here is the latest release, 4.0.0. [CHANGELOG.md](CHANGELOG.md) lists what changed in
   each release.
 - Your build uses the same settings and saved keys as an installed Mora. If you install it, it
   updates itself to the official releases.

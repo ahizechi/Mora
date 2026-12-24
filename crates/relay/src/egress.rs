@@ -190,6 +190,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// destination as failed and reconnect. Generous enough
 /// (12 s ≈ 6 GOPs) that a brief hiccup does not trip it.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(12);
+/// A single write that has not finished after this long is reported as `stalled`. Display
+/// only: the writer keeps waiting until [`WRITE_TIMEOUT`].
+const STALL_SHOWN_AFTER: Duration = Duration::from_secs(3);
+/// After a stall ended a session, the next one reads `retrying` until it has stayed up this
+/// long. A service that still is not reading accepts the publish and then takes video until
+/// the socket buffers fill, which would otherwise read as `live` on every reconnect.
+const STALL_PROVEN_AFTER: Duration = Duration::from_secs(10);
 /// How long a destination gets to send `deleteStream` and close before we abort it.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
 /// TCP keepalive: start probing after 15 s idle, then every 5 s. Detects a peer that has
@@ -399,6 +406,27 @@ struct TargetStatus {
     gap: AtomicI64,
     stop: AtomicBool,
     error: std::sync::Mutex<Option<String>>,
+    progress: std::sync::Mutex<WriteProgress>,
+}
+
+/// What the snapshot needs to tell a destination that is taking video from one that only
+/// accepted the publish. Read by [`TargetStatus::shown_state`] alone; delivery ignores it.
+#[derive(Debug, Default)]
+struct WriteProgress {
+    /// When the write now in the socket began; `None` between writes.
+    writing_since: Option<tokio::time::Instant>,
+    /// The last session ended because its write stalled.
+    stalled: bool,
+    /// Set when a publish is accepted after a stall: until when it still has to prove itself.
+    proving_until: Option<tokio::time::Instant>,
+}
+
+/// Marks a socket write as in progress until dropped, including when it is cancelled.
+struct WriteMark<'a>(&'a TargetStatus);
+impl Drop for WriteMark<'_> {
+    fn drop(&mut self) {
+        self.0.progress().writing_since = None;
+    }
 }
 
 impl Default for TargetStatus {
@@ -415,6 +443,7 @@ impl Default for TargetStatus {
             gap: AtomicI64::new(NO_GAP),
             stop: AtomicBool::new(false),
             error: std::sync::Mutex::new(None),
+            progress: std::sync::Mutex::new(WriteProgress::default()),
         }
     }
 }
@@ -497,6 +526,39 @@ impl TargetStatus {
     }
     fn is_live(&self) -> bool {
         self.state() == ST_LIVE
+    }
+    fn progress(&self) -> std::sync::MutexGuard<'_, WriteProgress> {
+        self.progress.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn begin_write(&self) -> WriteMark<'_> {
+        self.progress().writing_since = Some(tokio::time::Instant::now());
+        WriteMark(self)
+    }
+    fn accepted(&self) {
+        let mut progress = self.progress();
+        progress.proving_until = std::mem::take(&mut progress.stalled)
+            .then(|| tokio::time::Instant::now() + STALL_PROVEN_AFTER);
+    }
+    /// The state to show the operator. It differs from [`Self::state`] only while the writer
+    /// is live but nothing is getting through.
+    fn shown_state(&self) -> &'static str {
+        let state = self.state();
+        if state == ST_LIVE {
+            let progress = self.progress();
+            if progress
+                .writing_since
+                .is_some_and(|since| since.elapsed() >= STALL_SHOWN_AFTER)
+            {
+                return "stalled";
+            }
+            if progress
+                .proving_until
+                .is_some_and(|until| tokio::time::Instant::now() < until)
+            {
+                return state_str(ST_RETRYING);
+            }
+        }
+        state_str(state)
     }
     fn request_stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -692,6 +754,14 @@ pub struct EgressPool {
 }
 
 impl EgressPool {
+    /// Whether the writer currently behind destination `index` still exists, however the pool
+    /// has replaced it since: the writer task owns the last reference to its status.
+    #[cfg(test)]
+    pub(crate) async fn writer_probe(&self, index: usize) -> impl Fn() -> bool {
+        let status = Arc::downgrade(&self.targets.lock().await[index].status);
+        move || status.strong_count() > 0
+    }
+
     #[cfg(test)]
     pub(crate) async fn block_writer_for_shutdown(&self, exited: Arc<AtomicU64>) {
         self.set_targets(vec![TargetSpec {
@@ -987,7 +1057,7 @@ impl EgressPool {
                     destination_id: t.spec.id.clone(),
                     name: t.spec.name.clone(),
                     host: t.host.clone(),
-                    state: state_str(t.status.state()),
+                    state: t.status.shown_state(),
                     enabled: t.spec.enabled,
                     error: t.status.error(),
                     dropped: losses.dropped,
@@ -1155,7 +1225,9 @@ async fn pump_loop(shared: Arc<Shared>, pool: Arc<EgressPool>) {
             let draining = shared.is_draining().await;
             let (out, stats, drained) = {
                 let mut eng = shared.engine.lock().await;
+                let target_before = eng.target_delay_ms();
                 let out = eng.poll(now);
+                shared.log_lowered_delay(target_before, &eng);
                 let drained = draining && eng.drained();
                 // Snapshot under the same lock we already hold, only when it is time to log,
                 // so a live run costs one extra read every ~5 s and none otherwise.
@@ -1453,6 +1525,7 @@ async fn run_target_session(
                                 while rx.try_recv().is_ok() {}
                                 status.gap.store(NO_GAP, Ordering::Relaxed);
                                 status.set_error(None);
+                                status.accepted();
                                 status.set_state(ST_LIVE);
                                 // Forward OBS's onMetaData so the broadcast reports the
                                 // right resolution/fps/bitrate/codecs. Clone into a local
@@ -1513,11 +1586,14 @@ async fn run_target_session(
                     write_unit(&mut stream, &mut session, status, &unit, &mut timeline),
                 ).await {
                     Ok(r) => r?,
-                    Err(_) => bail!(
-                        "destination {} stalled: no write progress in {}s",
-                        target.host,
-                        WRITE_TIMEOUT.as_secs()
-                    ),
+                    Err(_) => {
+                        status.progress().stalled = true;
+                        bail!(
+                            "destination {} stalled: no write progress in {}s",
+                            target.host,
+                            WRITE_TIMEOUT.as_secs()
+                        )
+                    }
                 }
             }
             _ = tick.tick() => {
@@ -1766,6 +1842,7 @@ async fn write_unit(
     let at = RtmpTimestamp::new(out as u32);
 
     timeline.pace(out).await;
+    let _writing = status.begin_write();
 
     // The keyframe's immutable header snapshot belongs to its buffered input epoch.
     // Re-send metadata at GOP boundaries too, including when it arrived after publish.
@@ -1944,7 +2021,7 @@ mod service_tests {
     }
 
     // TikTok's ingest closed every connection straight after a connect without tcUrl
-    // property; OBS always sends it.
+    // (28 Nov 2026); OBS always sends it.
     #[test]
     fn connect_carries_tc_url_without_the_stream_key() {
         use rml_rtmp::rml_amf0::Amf0Value;
@@ -3199,7 +3276,7 @@ mod tests {
         );
     }
 
-    // A slow destination's channel fills, so the pump drops the freshest
+    // The bug R6 fixes: a slow destination's channel fills, so the pump drops the freshest
     // packets (a burst at a HIGHER source DTS) while older units - an intact-looking backlog
     // keyframe and its GOP - still sit queued. That backlog GOP leads straight into the
     // dropped span, so the writer must NOT re-arm on it; it has to skip past the hole and

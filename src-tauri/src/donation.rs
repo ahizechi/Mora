@@ -1,4 +1,4 @@
-//! The Donate row in Settings → About: the maintainer's Solana address, a QR code a
+//! The Donate row in Settings → General: the maintainer's Solana address, a QR code a
 //! phone wallet can scan, and an Open wallet action when a desktop wallet handles `solana:` links.
 
 use serde::Serialize;

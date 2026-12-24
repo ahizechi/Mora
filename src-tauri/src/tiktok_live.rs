@@ -20,6 +20,9 @@ pub const MISSING: &str =
 pub const MISSING: &str =
     "TikTok through Streamlabs isn't included in this build. Remove this output and add TikTok with a stream key.";
 
+/// The Windows Credential Manager account of the Streamlabs connection.
+pub(crate) const ACCOUNT: &str = "tiktok-managed-v1";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub title: String,

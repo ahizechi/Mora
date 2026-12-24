@@ -8,8 +8,8 @@
       {
         "label": "main",
         "title": "Mora Preview",
-        "width": 1120,
-        "height": 800,
+        "width": 960,
+        "height": 720,
         "resizable": false,
         "maximizable": false,
         "decorations": false,
@@ -20,8 +20,5 @@
         "visible": false
       }
     ]
-  },
-  "bundle": {
-    "createUpdaterArtifacts": false
   }
 }

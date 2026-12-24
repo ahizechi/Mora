@@ -110,7 +110,7 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<(), Failure>>,
 {
-    let (mut retries, mut waits, mut accepted) = (0, 0, false);
+    let (mut failures, mut waits, mut accepted) = (0, 0, false);
     loop {
         let started = Instant::now();
         {
@@ -147,19 +147,29 @@ where
             accepted = true;
             super::status(feed, SLOT, "waiting", "Waiting for TikTok LIVE").await;
             wait_for_live(feed, broadcasting, &mut waits).await;
-            retries = 0;
+            failures = 0;
             continue;
         }
-        // A recovered long-lived session earns a fresh retry budget. Rapid failures stop.
-        if started.elapsed() >= Duration::from_secs(120) {
-            retries = 0;
+        if started.elapsed() >= super::SETTLED {
+            failures = 0;
         }
-        if !failure.retry || retries == 3 {
+        if !failure.retry {
             if failure.message == KEY_REJECTED && !accepted {
                 return Err(KEY_REJECTED);
             }
             super::status(feed, SLOT, failure.state, failure.message).await;
-            return Ok(());
+            if !accepted {
+                return Ok(());
+            }
+            // The reason stays up while a chat that worked waits for its next try.
+            let deadline = Instant::now() + super::SLOW_RETRY;
+            feed.lock().await.snapshot.providers[SLOT].retry_at = Some(deadline);
+            tokio::time::sleep_until(deadline).await;
+            if !broadcasting.load(Ordering::Relaxed) {
+                super::status(feed, SLOT, "waiting", "Waiting for TikTok LIVE").await;
+                wait_for_live(feed, broadcasting, &mut waits).await;
+            }
+            continue;
         }
         super::status(
             feed,
@@ -168,15 +178,10 @@ where
             "TikTok connection interrupted · reconnecting…",
         )
         .await;
-        // Bounded exponential backoff with per-attempt jitter; no key/username in the seed.
-        let jitter = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_millis() as u64;
-        let deadline = Instant::now() + Duration::from_millis((2_000 << retries) + jitter);
+        let deadline = Instant::now() + super::retry_wait(failures);
         feed.lock().await.snapshot.providers[SLOT].retry_at = Some(deadline);
         tokio::time::sleep_until(deadline).await;
-        retries += 1;
+        failures += 1;
     }
 }
 
@@ -393,21 +398,32 @@ fn connected(feed: &mut Feed) {
         "connected",
         "Reading TikTok LIVE chat via Euler Stream",
     );
+    // Euler joins only a live room; the count follows in a room-stats event.
+    if feed.viewers[SLOT].live.is_none() {
+        feed.viewers[SLOT].live = Some(true);
+        feed.viewers[SLOT].waiting_since = Some(std::time::Instant::now());
+    }
 }
 
+/// One unreadable packet or event is counted and left out; the chat goes on. An oversized
+/// payload or a changed schema version still ends it, because nothing after them would read.
 fn apply(feed: &mut Feed, text: &str) -> Result<(), Failure> {
     if text.len() > MAX_BODY {
         return Err(Failure::protocol());
     }
-    let packet: Value = serde_json::from_str(text).map_err(|_| Failure::protocol())?;
-    let events = packet["messages"]
-        .as_array()
-        .ok_or_else(Failure::protocol)?;
+    let packet: Value = serde_json::from_str(text).unwrap_or_default();
+    let Some(events) = packet["messages"].as_array() else {
+        feed.skip_malformed(SLOT);
+        return Ok(());
+    };
     if events.len() > 2000 {
         return Err(Failure::protocol());
     }
     for event in events {
-        let kind = event["type"].as_str().ok_or_else(Failure::protocol)?;
+        let Some(kind) = event["type"].as_str() else {
+            feed.skip_malformed(SLOT);
+            continue;
+        };
         let data = &event["data"];
         match kind {
             "tiktok.connect" => connected(feed),
@@ -438,7 +454,7 @@ fn apply(feed: &mut Feed, text: &str) -> Result<(), Failure> {
                             .unwrap_or(4400),
                     ))
                 }
-                _ => return Err(Failure::protocol()),
+                _ => feed.unknown_event(SLOT),
             },
             "WebcastChatMessage" => {
                 let Some(((message_id, author_id, author), comment)) =
@@ -488,7 +504,16 @@ fn apply(feed: &mut Feed, text: &str) -> Result<(), Failure> {
                     return Err(Failure::protocol());
                 }
             }
-            "decodeError" => return Err(Failure::protocol()),
+            "decodeError" => feed.skip_malformed(SLOT),
+            "WebcastRoomUserSeqMessage" => {
+                // `total` (`viewerCount` in older schemas) is who watches now; `totalUser`
+                // counts everyone who joined, so it is never read. int64 may arrive as text.
+                if let Some(count) =
+                    super::number(&data["total"]).or_else(|| super::number(&data["viewerCount"]))
+                {
+                    feed.set_viewers(SLOT, true, Some(count));
+                }
+            }
             "WebcastGiftMessage"
             | "WebcastLikeMessage"
             | "WebcastSocialMessage"
@@ -502,7 +527,10 @@ fn apply(feed: &mut Feed, text: &str) -> Result<(), Failure> {
                 };
                 connected(feed);
                 // Likes and joins can arrive many times a second; keep them only where they show.
-                if !feed.wanted("tiktok", activity.kind, activity.coins) {
+                // The rest always count towards the stream's summary, as on other platforms.
+                if matches!(activity.kind, "like" | "join")
+                    && !feed.wanted("tiktok", activity.kind, activity.coins)
+                {
                     continue;
                 }
                 feed.push("tiktok", &message_id, &author_id, author, "");
@@ -571,6 +599,61 @@ mod tests {
             assert!(summary.partial[SLOT]);
             assert_eq!(summary.last_state[SLOT].as_deref(), Some("connecting"));
         }
+    }
+
+    #[tokio::test]
+    async fn room_stats_give_the_viewer_count_and_a_closed_room_clears_it() {
+        let service = Service::new();
+        let mut feed = service.feed.lock().await;
+        apply(
+            &mut feed,
+            &bundle(vec![json!({"type":"tiktok.connect","data":{}})]),
+        )
+        .unwrap();
+        assert_eq!(feed.viewers[SLOT].live, Some(true));
+        assert_eq!(feed.viewers[SLOT].count, None, "no count before room stats");
+        assert!(!feed.viewers[SLOT].uncounted(), "one may still come");
+        feed.viewers[SLOT].waiting_since = std::time::Instant::now()
+            .checked_sub(super::super::FIRST_COUNT + std::time::Duration::from_secs(1));
+        assert!(feed.viewers[SLOT].uncounted(), "a room without stats");
+        // int64 may come as text; the cumulative totalUser is never the count.
+        apply(
+            &mut feed,
+            &bundle(vec![json!({"type":"WebcastRoomUserSeqMessage","data":{"total":"1204","totalUser":"90000"}})]),
+        )
+        .unwrap();
+        assert_eq!(feed.viewers[SLOT].count, Some(1204));
+        apply(
+            &mut feed,
+            &bundle(vec![
+                json!({"type":"WebcastRoomUserSeqMessage","data":{"viewerCount":57}}),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            feed.viewers[SLOT].count,
+            Some(57),
+            "older schemas name it viewerCount"
+        );
+        apply(
+            &mut feed,
+            &bundle(vec![
+                json!({"type":"room.status","data":{"state":"reconnecting"}}),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            feed.shown_viewers()[SLOT].count,
+            Some(57),
+            "a reconnection keeps the count"
+        );
+        feed.viewers[SLOT].read_at = std::time::Instant::now()
+            .checked_sub(super::super::VIEWERS_FRESH + std::time::Duration::from_secs(1));
+        let old = feed.shown_viewers()[SLOT];
+        assert_eq!((old.live, old.count), (None, None), "but not for long");
+        assert!(old.uncounted());
+        feed.set_status(SLOT, "waiting", "Waiting for TikTok LIVE");
+        assert_eq!(feed.viewers[SLOT], Default::default());
     }
 
     #[tokio::test]
@@ -711,12 +794,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn malformed_changed_and_oversized_payloads_fail_without_echoing_remote_data() {
+    async fn malformed_events_are_skipped_and_a_changed_or_oversized_payload_ends_the_chat() {
         let service = Service::new();
         let mut feed = service.feed.lock().await;
-        for payload in [
-            "secret-fixture-key".into(),
+        let odd = [
+            "secret-fixture-key".to_owned(),
             "{}".into(),
+            bundle(vec![json!({"data":{}})]),
+            bundle(vec![json!({"type":"decodeError","data":{}})]),
+        ];
+        for payload in &odd {
+            apply(&mut feed, payload).unwrap();
+        }
+        assert_eq!(feed.skipped_events[SLOT], odd.len() as u64);
+        apply(
+            &mut feed,
+            &bundle(vec![
+                json!({"type":"room.status","data":{"state":"new-state"}}),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(feed.unknown_events[SLOT], 1);
+        apply(&mut feed, &bundle(vec![chat("after", "viewer")])).unwrap();
+        assert_eq!(feed.snapshot.messages.len(), 1, "the chat goes on");
+        for payload in [
             bundle(vec![
                 json!({"type":"workerInfo","data":{"schemaVersion":"v9"}}),
             ]),
@@ -727,7 +828,6 @@ mod tests {
             assert!(!failure.retry);
             assert!(!failure.message.contains("secret-fixture-key"));
         }
-        assert!(feed.snapshot.messages.is_empty());
     }
 
     #[tokio::test]
@@ -926,7 +1026,8 @@ mod tests {
             let service = Service::new();
             let calls = AtomicUsize::new(0);
             let feed = Arc::clone(&service.feed);
-            let result = run_with(&service.feed, &live, || {
+            // It never gives the key back; it tries again every two minutes and says why.
+            let reader = run_with(&service.feed, &live, || {
                 let attempt = calls.fetch_add(1, Ordering::Relaxed);
                 let feed = feed.clone();
                 async move {
@@ -939,9 +1040,10 @@ mod tests {
                         _ => Err(rejected()),
                     }
                 }
-            })
-            .await;
-            assert_eq!(result, Ok(()), "{accepted_first}");
+            });
+            let ended = tokio::time::timeout(Duration::from_secs(590), reader).await;
+            assert!(ended.is_err(), "{accepted_first}: {ended:?}");
+            assert_eq!(calls.load(Ordering::Relaxed), 6, "{accepted_first}");
             let snapshot = service.snapshot().await;
             let provider = &snapshot.providers[SLOT];
             assert_eq!(

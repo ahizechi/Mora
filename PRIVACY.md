@@ -1,6 +1,6 @@
 # Privacy and data handling
 
-Updated: 3 December 2026.
+Updated: 24 December 2026.
 
 This document describes the free Mora Windows desktop application, maintained by
 [ahizechi](https://github.com/ahizechi). Mora does not require a Mora account,
@@ -48,9 +48,10 @@ ends its in-memory stream and chat processing; it does not delete saved settings
 credentials or logs. Uninstalling the app should not be assumed to erase all of them.
 
 You can remove outputs and chat connections, disconnect supported sign-ins, and
-revoke access or rotate keys with the relevant provider. To remove remaining local
-data, close Mora, delete its app-data and log folders, and remove entries belonging
-to Mora from Windows Credential Manager. Do not remove another application's entries.
+revoke access or rotate keys with the relevant provider. **Settings → About → Your data →
+Delete all data** removes what Mora saved on your PC, including stream keys and sign-ins.
+It does not change OBS's files or delete settings backups you saved. A settings backup
+is a file you choose to save; it never contains outputs, stream keys or sign-ins.
 Data already received by a platform or included in a broadcast remains subject to
 that platform's controls and retention.
 
@@ -90,16 +91,23 @@ Mora's optional local OBS connection checks the OBS version and whether the Aitu
 Vertical plugin is installed, for the vertical video checklist. Its password is kept
 in Windows Credential Manager. When you add the private chat dock, Mora edits OBS's
 own settings file only while OBS is closed, and keeps a backup of the previous file.
+The same applies to the viewers dock and to **Set up OBS for me**, which replaces the
+streaming service in your OBS profile with Mora's. Its backup, `service.mora-backup.json`
+in that OBS profile's folder, can contain the stream key OBS used before.
 
-The private OBS dock, on-stream chat and delay badge are served locally. A dock or
+The viewers dock shows the viewer counts of the platforms you stream to. To get them, Mora
+asks those platforms about the channels you set up.
+
+The private OBS docks, on-stream chat and delay badge are served locally. A dock or
 browser-source URL can contain an access token: treat it as private. Chat displayed
 in an on-stream overlay becomes part of the broadcast sent to your enabled outputs.
 
 ## Analytics and reports
 
 Mora does not include a Mora-operated usage-analytics service or automatically
-upload support reports or chat transcripts to the maintainer. **Copy support report**
-in Settings puts a report on your clipboard; it does not submit it. Mora is designed
+upload support reports or chat transcripts to the maintainer. **Report a problem**
+in Settings puts a report on your clipboard and opens GitHub's new issue page; nothing is
+sent unless you paste and post it. Mora is designed
 to remove credentials from diagnostics, but review reports, screenshots, logs
 and private links before sharing them anywhere.
 

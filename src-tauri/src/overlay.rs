@@ -30,9 +30,8 @@ const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/overlay.html"));
 
 /// Everything the overlay is allowed to know about the relay.
 ///
-/// `delay_ms` is the **actual** delay currently applied, not the target the user picked:
-/// the badge is pointed at viewers, so it must never announce a delay that has not been
-/// spliced in yet. The two converge within one GOP (~2 s) of a change.
+/// `delay_ms` is the delay applied now, not the target the user picked, because viewers see
+/// the badge. The two match within one GOP (about 2 s) of a change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct OverlayState {
     /// True while the relay is running (i.e. actually able to pass a stream through).
@@ -126,13 +125,6 @@ struct TokenQuery {
     token: Option<String>,
 }
 
-/// The delay itself, and nothing else.
-#[derive(Serialize)]
-struct StatePayload {
-    running: bool,
-    delay_ms: i64,
-}
-
 async fn page(
     State(ctx): State<Arc<Ctx>>,
     headers: HeaderMap,
@@ -141,7 +133,15 @@ async fn page(
     if !guard(&headers, q.token.as_deref(), &ctx.token) {
         return forbidden();
     }
-    (StatusCode::OK, html_headers(), ctx.language.page(PAGE)).into_response()
+    (StatusCode::OK, page_headers(), ctx.language.page(PAGE)).into_response()
+}
+
+/// The base loopback policy plus `font-src data:`, so the badge's embedded Geist loads and
+/// nothing off this machine can.
+fn page_headers() -> [(axum::http::HeaderName, &'static str); 4] {
+    let mut headers = html_headers();
+    headers[3].1 = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; font-src data:";
+    headers
 }
 
 async fn state_json(
@@ -153,11 +153,8 @@ async fn state_json(
         return forbidden();
     }
     let st = (ctx.read)().await;
-    let body = serde_json::to_string(&StatePayload {
-        running: st.running,
-        delay_ms: st.delay_ms,
-    })
-    .unwrap_or_else(|_| "{\"running\":false,\"delay_ms\":0}".to_string());
+    let body = serde_json::to_string(&st)
+        .unwrap_or_else(|_| "{\"running\":false,\"delay_ms\":0}".to_string());
     (StatusCode::OK, json_headers(), body).into_response()
 }
 
@@ -202,10 +199,15 @@ mod tests {
     #[tokio::test]
     async fn binds_loopback_only() {
         let h = serve(OverlayState::default()).await;
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, h.port()));
-        assert!(addr.ip().is_loopback(), "overlay must not bind 0.0.0.0");
-        // And it really is listening there.
-        assert!(tokio::net::TcpStream::connect(addr).await.is_ok());
+        let reach = |host| tokio::net::TcpStream::connect((host, h.port()));
+        assert!(reach("127.0.0.1").await.is_ok());
+        // Windows answers on the whole of 127.0.0.0/8, so a server on 0.0.0.0 would be here too.
+        let elsewhere =
+            tokio::time::timeout(std::time::Duration::from_secs(5), reach("127.0.0.2")).await;
+        assert!(
+            !matches!(elsewhere, Ok(Ok(_))),
+            "listening on every address"
+        );
         h.stop().await;
     }
 
@@ -290,8 +292,8 @@ mod tests {
 
     /// **The badge may not reach for anything off this machine.**
     ///
-    /// It is served under `default-src 'none'` with no `font-src`, `img-src` or `media-src`
-    /// (see `loopback.rs`), so an external font, icon or stylesheet is not a slow load - it is
+    /// It is served under `default-src 'none'` with only `font-src data:` for its embedded Geist
+    /// and no `img-src` or `media-src`, so an external font, icon or stylesheet is not a slow load - it is
     /// silently blocked, and the first person to find out is the streamer whose overlay
     /// renders wrong in front of an audience. There is no console to check on a broadcast.
     #[test]
@@ -307,9 +309,21 @@ mod tests {
         ] {
             assert!(
                 !PAGE.contains(probe),
-                "overlay.html contains `{probe}`, which the overlay CSP blocks outright -                  everything it needs must be inline or in the system font stack"
+                "overlay.html contains `{probe}`, which the overlay CSP blocks outright -                  everything it needs must be inline or a data: font"
             );
         }
+    }
+
+    /// The embedded font needs `font-src data:`; that is the only thing the badge adds to
+    /// the base policy.
+    #[test]
+    fn the_badge_policy_allows_only_data_fonts() {
+        let csp = page_headers()[3].1;
+        assert!(csp.starts_with(crate::loopback::CSP) && csp.ends_with("; font-src data:"));
+        assert!(
+            PAGE.contains("data:font/woff2,"),
+            "Geist is not embedded in the badge"
+        );
     }
 
     /// **It never claims to be live when it is not.**
@@ -337,7 +351,7 @@ mod tests {
 
     /// **It reads only the two fields the payload actually carries.**
     ///
-    /// `StatePayload` is deliberately `running` + `delay_ms` and nothing else. A
+    /// `OverlayState` is deliberately `running` + `delay_ms` and nothing else. A
     /// reference to any other field would silently be `undefined` and render as `NaN` on
     /// stream.
     #[test]
@@ -363,7 +377,7 @@ mod tests {
             let field = &rest[..end];
             assert!(
                 matches!(field, "running" | "delay_ms"),
-                "the overlay reads `st.{field}`, which StatePayload does not send"
+                "the overlay reads `st.{field}`, which OverlayState does not send"
             );
             seen += 1;
         }

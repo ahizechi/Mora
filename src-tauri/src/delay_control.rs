@@ -24,6 +24,7 @@ impl DelayControl {
         self.transition.lock().await
     }
 
+    #[cfg(test)]
     pub(crate) fn chosen(&self) -> i64 {
         self.chosen.load(Ordering::Relaxed)
     }

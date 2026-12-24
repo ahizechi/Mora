@@ -14,6 +14,7 @@ mod audience;
 mod delay_control;
 mod destination_store;
 mod donation;
+mod files;
 mod flavour;
 mod health;
 mod hotkeys;
@@ -25,6 +26,7 @@ mod panel_settings;
 mod release_notes;
 mod stream_summary;
 mod tiktok_live;
+mod user_data;
 mod window_prefs;
 
 /// Mora owns one relay, one set of loopback ports, and one credential-backed configuration per
@@ -281,7 +283,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use streamshift_core::config::{Config, DESIGN_RATE_BYTES_PER_SEC, HARD_CAP_MAX_DELAY_SECS};
 use streamshift_relay::egress::{
-    suggest_name, CadenceSummary, Losses, TargetSnapshot, TargetSpec, LATE_TICK_MS, MAX_TARGETS,
+    suggest_name, CadenceSummary, Losses, Orientation, TargetSnapshot, TargetSpec, LATE_TICK_MS,
+    MAX_TARGETS,
 };
 use streamshift_relay::rtmp::{self, RelayConfig, RelayHandle};
 use tauri::{Emitter, Manager, State};
@@ -521,9 +524,7 @@ fn load_or_create_token(account: &str) -> Result<String, String> {
                 .map_err(|error| error.to_string())?;
             Ok(token)
         }
-        _ => Err(
-            "Could not read the saved OBS or delay badge key. Restart Mora and try again.".into(),
-        ),
+        _ => Err(KEY_UNREADABLE.into()),
     }
 }
 
@@ -551,7 +552,7 @@ fn validate_destinations(list: &[Destination]) -> Result<(), DestinationEditErro
             return Err("destination identity is missing or duplicated".into());
         }
         if d.name.trim().is_empty() {
-            return Err("every destination needs a name".into());
+            return Err("Every output needs a name.".into());
         }
         // parse_rtmp_url's errors are static strings ("URL missing stream key", …) and
         // never echo the URL, so they are safe to hand to the webview.
@@ -566,6 +567,13 @@ fn validate_destinations(list: &[Destination]) -> Result<(), DestinationEditErro
         } else {
             rtmp::parse_rtmp_url(&d.url).map_err(|e| format!("{}: {e}", d.name))?;
         }
+        // Refused here, before the relay takes a list Windows then cannot save.
+        if !destination_store::fits(d) {
+            return Err(DestinationEditError::Worded {
+                message: "“{name}” is too long to save. Check its server URL and stream key.",
+                fields: BTreeMap::from([("name", d.name.chars().take(80).collect())]),
+            });
+        }
         if list[..i]
             .iter()
             .any(|o| o.name.eq_ignore_ascii_case(&d.name))
@@ -579,16 +587,26 @@ fn validate_destinations(list: &[Destination]) -> Result<(), DestinationEditErro
     Ok(())
 }
 
+const KEY_UNREADABLE: &str =
+    "Could not read the saved OBS or delay badge key. Restart Mora and try again.";
+
+impl Destination {
+    /// The video this output carries; anything but "vertical" is landscape.
+    fn video(&self) -> Orientation {
+        if self.orientation == "vertical" {
+            Orientation::Vertical
+        } else {
+            Orientation::Landscape
+        }
+    }
+}
+
 /// The relay-side view of the destination list.
 fn specs(list: &[Destination]) -> Vec<TargetSpec> {
     list.iter()
         .filter(|d| d.tiktok.is_none())
         .map(|d| TargetSpec {
-            orientation: if d.orientation == "vertical" {
-                streamshift_relay::egress::Orientation::Vertical
-            } else {
-                streamshift_relay::egress::Orientation::Landscape
-            },
+            orientation: d.video(),
             id: d.id.clone(),
             name: d.name.clone(),
             url: d.url.clone(),
@@ -612,11 +630,7 @@ async fn runtime_specs(state: &AppState, list: &[Destination]) -> Vec<TargetSpec
                     name: d.name.clone(),
                     url,
                     enabled: true,
-                    orientation: if d.orientation == "vertical" {
-                        streamshift_relay::egress::Orientation::Vertical
-                    } else {
-                        streamshift_relay::egress::Orientation::Landscape
-                    },
+                    orientation: d.video(),
                 });
             }
         }
@@ -751,27 +765,21 @@ async fn run_tiktok_watch(app: tauri::AppHandle) {
                 .find(|d| d.enabled && d.tiktok.is_some())
                 .cloned();
             let relay = state.relay.lock().await;
-            let (active, ready, broadcast) = if let (Some(h), Some(d)) =
-                (relay.as_ref(), config.as_ref())
-            {
-                let (broadcast, inputs) = h.observations().await;
-                let input = inputs.iter().find(|(o, _)| match o {
-                    streamshift_relay::egress::Orientation::Vertical => d.orientation == "vertical",
-                    streamshift_relay::egress::Orientation::Landscape => {
-                        d.orientation == "landscape"
-                    }
-                });
-                let active = input.is_some_and(|(_, s)| s.broadcasting);
-                (
-                    active,
-                    input.is_some_and(|(_, s)| {
-                        s.broadcasting && s.buffered_bytes > 0 && s.starting_in_ms <= 5000
-                    }),
-                    active.then_some(broadcast.broadcast_id),
-                )
-            } else {
-                (false, false, None)
-            };
+            let (active, ready, broadcast) =
+                if let (Some(h), Some(d)) = (relay.as_ref(), config.as_ref()) {
+                    let (broadcast, inputs) = h.observations().await;
+                    let input = inputs.iter().find(|(o, _)| *o == d.video());
+                    let active = input.is_some_and(|(_, s)| s.broadcasting);
+                    (
+                        active,
+                        input.is_some_and(|(_, s)| {
+                            s.broadcasting && s.buffered_bytes > 0 && s.starting_in_ms <= 5000
+                        }),
+                        active.then_some(broadcast.broadcast_id),
+                    )
+                } else {
+                    (false, false, None)
+                };
             (config, active, ready, broadcast)
         };
         if last_broadcast.is_some() && broadcast.is_some() && last_broadcast != broadcast {
@@ -859,7 +867,7 @@ where
     let saved = persist(next.clone()).await;
     *state.destinations.lock().await = next;
     saved.map_err(|e| DestinationEditError::Applied {
-        message: "Outputs apply this session. Save again before closing Mora. {reason}",
+        message: "Outputs work until Mora closes but weren't saved. Save again. {reason}",
         fields: BTreeMap::from([("reason", e)]),
         applied_id,
     })
@@ -944,7 +952,7 @@ where
             let d = next
                 .iter_mut()
                 .find(|d| d.id == id)
-                .ok_or("no such destination; refresh the list")?;
+                .ok_or("That output no longer exists. Refresh Outputs.")?;
             if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
                 d.name = n.trim().into();
             }
@@ -970,7 +978,7 @@ where
             let d = next
                 .iter_mut()
                 .find(|d| d.id == id)
-                .ok_or("no such destination; refresh the list")?;
+                .ok_or("That output no longer exists. Refresh Outputs.")?;
             d.url = rtmps_url(&d.url)
                 .ok_or("Only unencrypted Twitch and Kick outputs can switch to RTMPS here.")?;
         }
@@ -1000,17 +1008,15 @@ async fn do_start_inner(
         return Err(destination_store::UNAVAILABLE.into());
     }
     if state.publish_token.is_empty() || state.vertical_publish_token.is_empty() {
-        return Err(
-            "Could not read the saved OBS or delay badge key. Restart Mora and try again.".into(),
-        );
+        return Err(KEY_UNREADABLE.into());
     }
     let targets = {
         let list = state.destinations.lock().await.clone();
         if list.is_empty() {
-            return Err("Add a destination first".into());
+            return Err("Add an output first".into());
         }
         if !list.iter().any(|d| d.enabled) {
-            return Err("Every destination is switched off".into());
+            return Err("Every output is switched off".into());
         }
         runtime_specs(state, &list).await
     };
@@ -1031,14 +1037,14 @@ async fn do_start_inner(
         return Ok(());
     }
     let previous_target = if let Some(old) = guard.as_ref() {
-        (old.snapshot().await.target_ms.max(0) / 1000) as u32
+        (old.snapshot().await.chosen_ms.max(0) / 1000) as u32
     } else {
         0
     };
     let core = Config {
         relay_port: state.ingest_port,
         max_delay_secs,
-        // A restart without an explicit delay retains the committed target. Splices and
+        // A restart without an explicit delay retains the chosen one. Splices and
         // the UI use two-second GOP steps; clamp before the new listener accepts OBS.
         default_delay_secs: delay.unwrap_or(previous_target).min(max_delay_secs) / 2 * 2,
         ..Config::default()
@@ -1063,9 +1069,25 @@ async fn do_start_inner(
         core,
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|error| relay_start_error(error.as_ref(), state.ingest_port))?;
     *guard = Some(handle);
     Ok(())
+}
+
+/// Another program holding Mora's port is the one start failure the streamer can clear, so it
+/// says how. Windows reports a port it has reserved as a permission error.
+fn relay_start_error(error: &(dyn std::error::Error + 'static), port: u16) -> String {
+    use std::io::ErrorKind::{AddrInUse, PermissionDenied};
+    let taken = std::iter::successors(Some(error), |cause| cause.source()).any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| matches!(io.kind(), AddrInUse | PermissionDenied))
+    });
+    if taken {
+        tracing::warn!(port, "the OBS port is taken");
+        return format!("Another app is using port {port}, which OBS needs to reach Mora. Close that app, then try again.");
+    }
+    error.to_string()
 }
 
 /// A destination as the webview sees it: identity and live status only. The URL - and so
@@ -1158,20 +1180,19 @@ struct StateDto {
     /// OBS stopped and the delayed tail is airing: time until the broadcast ends.
     ending_in_ms: i64,
     target_ms: i64,
+    /// The delay the user asked for. `lowered_to_ms` is set while this broadcast runs at less
+    /// because its bitrate leaves no room; the next broadcast starts at `chosen_ms`.
+    chosen_ms: i64,
+    lowered_to_ms: Option<i64>,
     /// Deepest delay the ring can satisfy right now. Climbs toward `target_ms` while a
     /// large delay is still filling; the webview shows "building buffer" until it catches
     /// up so a capped delay reads as progress, not a stuck number.
     reachable_ms: i64,
     buffered_bytes: u64,
     /// Measured keyframe interval of the incoming stream, in ms; `0` until two keyframes have
-    /// arrived. Together with `buffered_bytes / reachable_ms` (the measured stream rate) this is
-    /// what lets the pre-flight check say something true about the encode instead of guessing:
-    /// both are observations of what OBS actually sent, so before OBS connects the check reads
+    /// arrived. An observation of what OBS actually sent, so before OBS connects the check reads
     /// "not measured yet" rather than "fine".
     gop_ms: i64,
-    /// Ring capacity in bytes. Health shows occupancy as a fraction of this: a bare byte
-    /// count says nothing about how close the buffer is to evicting.
-    capacity_bytes: u64,
     achievable_max_delay_ms: i64,
     input_bytes_per_sec: u64,
     broadcasting: bool,
@@ -1203,15 +1224,12 @@ struct StateDto {
     running: bool,
     publish_token: String,
     ingest_url: String,
-    /// True once at least one destination is saved (drives first-run vs normal UI).
-    has_key: bool,
     destinations: Vec<DestinationDto>,
     /// Whether the on-stream delay badge is currently being served.
     overlay_enabled: bool,
     /// The browser-source URL to paste into OBS. Carries the overlay token, which gates
     /// only the delay value - no stream key is reachable through it.
     overlay_url: String,
-    target_setting_secs: i64,
     restart_blocker: Option<&'static str>,
 }
 
@@ -1270,20 +1288,95 @@ fn destination_dtos(saved: &[Destination], live: &[TargetSnapshot]) -> Vec<Desti
 }
 
 /// Services the enabled outputs publish to, from their hosts only.
+fn output_service(d: &Destination) -> Option<&'static str> {
+    if d.tiktok.is_some() {
+        Some("tiktok")
+    } else {
+        rtmp::parse_rtmp_url(&d.url)
+            .ok()
+            .map(|t| streamshift_relay::egress::service_for_host(&t.host))
+    }
+}
 fn enabled_output_services(saved: &[Destination]) -> Vec<&'static str> {
     saved
         .iter()
         .filter(|d| d.enabled)
-        .filter_map(|d| {
-            if d.tiktok.is_some() {
-                Some("tiktok")
-            } else {
-                rtmp::parse_rtmp_url(&d.url)
-                    .ok()
-                    .map(|t| streamshift_relay::egress::service_for_host(&t.host))
-            }
-        })
+        .filter_map(output_service)
         .collect()
+}
+/// Every output as the alerts, the last-stream summary, Health and the viewers dock see it. A
+/// managed TikTok output joins the relay only once Streamlabs opens its room, so one whose room
+/// failed is added here instead of being missing from all four.
+async fn observed_outputs(
+    state: &AppState,
+    mut targets: Vec<TargetSnapshot>,
+) -> Vec<TargetSnapshot> {
+    let failed = match &state.tiktok {
+        // An error left from an earlier broadcast is not this one's until it is tried again.
+        Some(service) => {
+            let room = service.snapshot().await;
+            room.error
+                .filter(|_| room.phase == "error" || room.needs_recovery)
+        }
+        None => Some(tiktok_live::MISSING.into()),
+    };
+    let Some(error) = failed else { return targets };
+    for d in state.destinations.lock().await.iter() {
+        let known = targets.iter().any(|t| t.destination_id == d.id);
+        if d.enabled && d.tiktok.is_some() && !known {
+            targets.push(TargetSnapshot {
+                id: 0,
+                destination_id: d.id.clone(),
+                name: d.name.clone(),
+                host: String::new(),
+                state: "error",
+                enabled: true,
+                error: Some(error.clone()),
+                dropped: 0,
+                skipped: 0,
+                catch_up_skips: 0,
+            });
+        }
+    }
+    targets
+}
+
+/// What the viewers dock shows of the broadcast: Mora's on-air clock, and each platform whose
+/// outputs are all down (retrying or not taking video) while Mora is on air (one live output of a platform keeps it up).
+fn dock_air(
+    saved: &[Destination],
+    snap: &rtmp::Snapshot,
+    targets: &[streamshift_relay::egress::TargetSnapshot],
+    now: std::time::Instant,
+) -> audience::Air {
+    let mut retrying = [false; 4];
+    let mut live = [false; 4];
+    for d in saved.iter().filter(|d| d.enabled) {
+        let Some(slot) = output_service(d).and_then(|service| {
+            ["twitch", "youtube", "tiktok", "kick"]
+                .iter()
+                .position(|s| *s == service)
+        }) else {
+            continue;
+        };
+        match targets
+            .iter()
+            .find(|t| t.destination_id == d.id)
+            .map(|t| t.state)
+        {
+            Some("live") => live[slot] = true,
+            Some(state) if health::output_down(state) => retrying[slot] = true,
+            _ => {}
+        }
+    }
+    let airing = snap.broadcasting && snap.output_started;
+    audience::Air {
+        since: snap
+            .broadcasting
+            .then(|| now.checked_sub(Duration::from_millis(snap.elapsed_ms)))
+            .flatten(),
+        dropped: std::array::from_fn(|slot| airing && retrying[slot] && !live[slot]),
+    }
 }
 
 /// Every value in a destination list that must never survive into support text: the full RTMP URL
@@ -1311,6 +1404,23 @@ async fn extend_tiktok_secrets(state: &AppState, secrets: &mut Vec<String>) {
     }
 }
 
+/// Every secret Mora holds, for scrubbing text that leaves it: the support report, the
+/// last-stream summary and notifications. Reads Windows Credential Manager, so not per tick.
+async fn report_secrets(state: &AppState, audience: &audience::Service) -> Vec<String> {
+    let mut secrets = destination_redactions(&state.destinations.lock().await);
+    secrets.extend([
+        state.publish_token.clone(),
+        state.vertical_publish_token.clone(),
+        state.overlay_token.clone(),
+    ]);
+    secrets.extend(audience.secrets().await);
+    extend_tiktok_secrets(state, &mut secrets).await;
+    if let Ok(Ok(Some(password))) = tokio::task::spawn_blocking(obs_scenes::password).await {
+        secrets.push(password);
+    }
+    secrets
+}
+
 #[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<StateDto, String> {
     let _edit = state.destination_mutation.lock().await;
@@ -1328,7 +1438,8 @@ async fn state_dto(state: &AppState) -> StateDto {
 ///
 /// `redactions` is extended from the *same* `destinations` guard that produced the DTO's rows, so
 /// the two can never describe different destination lists. Lock order is unchanged (relay, then
-/// destinations) and neither guard is held across an await - the projections are sync.
+/// destinations). The relay guard is held across its own snapshot reads, so nothing those
+/// reads wait for may take it.
 async fn state_dto_inner(state: &AppState, redactions: Option<&mut Vec<String>>) -> StateDto {
     let overlay_enabled = state.overlay.lock().await.is_some();
     let relay = state.relay.lock().await;
@@ -1354,7 +1465,6 @@ async fn state_dto_inner(state: &AppState, redactions: Option<&mut Vec<String>>)
     drop(relay);
 
     let saved = state.destinations.lock().await;
-    let has_key = !saved.is_empty();
     let mut destinations = destination_dtos(&saved, &live);
     if let Some(sink) = redactions {
         sink.extend(destination_redactions(&saved));
@@ -1395,10 +1505,11 @@ async fn state_dto_inner(state: &AppState, redactions: Option<&mut Vec<String>>)
         starting_in_ms: snap.starting_in_ms,
         ending_in_ms: snap.ending_in_ms,
         target_ms: snap.target_ms,
+        chosen_ms: snap.chosen_ms,
+        lowered_to_ms: snap.lowered_to_ms,
         reachable_ms: snap.reachable_ms,
         buffered_bytes: snap.buffered_bytes,
         gop_ms: snap.observed_gop_ms,
-        capacity_bytes: snap.capacity_bytes,
         achievable_max_delay_ms: snap.achievable_max_delay_ms,
         input_bytes_per_sec: snap.input_bytes_per_sec,
         broadcasting: snap.broadcasting,
@@ -1417,23 +1528,18 @@ async fn state_dto_inner(state: &AppState, redactions: Option<&mut Vec<String>>)
                 || state.vertical_publish_token.is_empty()
                 || state.overlay_token.is_empty()
             {
-                Some(
-                    "Could not read the saved OBS or delay badge key. Restart Mora and try again."
-                        .into(),
-                )
+                Some(KEY_UNREADABLE.into())
             } else {
                 None
             }
         }),
         running,
         publish_token: state.publish_token.clone(),
-        ingest_url: format!("rtmp://127.0.0.1:{}/live", state.ingest_port),
-        has_key,
+        ingest_url: ingest_url(state),
         destinations,
         overlay_enabled,
         overlay_url: overlay_url(state),
         restart_blocker: restart_blocker(state, snap.broadcasting).await,
-        target_setting_secs: state.delay_control.chosen(),
     }
 }
 
@@ -1474,7 +1580,7 @@ fn scrub(text: String, secrets: &[String]) -> String {
 
 /// Everything the support report is allowed to see. Nothing that is not in here can reach the
 /// clipboard, which is what makes the exclusions reviewable in one place: there is no OAuth token,
-/// no licence key, no stream key, no chat text and no dock URL in this struct to begin with.
+/// no stream key, no chat text and no dock URL in this struct to begin with.
 struct Diagnostics<'a> {
     version: &'a str,
     os: &'a str,
@@ -1515,24 +1621,12 @@ fn os_description() -> String {
     format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// Measured stream rate in kbps, or `None` before there is enough buffered to mean anything.
-///
-/// `bytes * 8 / milliseconds` is already kbit/s. The floor exists because the first second or two
-/// of a stream has one partial GOP in the ring and would read wildly high or low; a couple of GOPs
-/// in, the ratio is the real encoded rate (video + audio + FLV framing).
-fn measured_kbps(buffered_bytes: u64, reachable_ms: i64) -> Option<u64> {
-    if reachable_ms < 4_000 {
-        return None;
-    }
-    Some(buffered_bytes.saturating_mul(8) / reachable_ms as u64)
-}
-
 /// Render the report. Pure and offline, so a test can assert on every line of it.
 fn support_report(d: &Diagnostics) -> String {
     let s = d.state;
     let mut out = String::with_capacity(1024);
     out.push_str("Mora support diagnostics\n");
-    out.push_str("Known credentials are removed. Review output names, hosts and error details before sharing.\n");
+    out.push_str("Stream keys, passwords and API keys are left out. Check output names, servers and errors before you share it.\n");
     out.push_str("\n== App ==\n");
     out.push_str(&format!("version:        {}\n", d.version));
     let runtime = app_logging::runtime_info();
@@ -1606,9 +1700,9 @@ fn support_report(d: &Diagnostics) -> String {
     ));
     out.push_str(&format!(
         "stream rate:    {}\n",
-        match measured_kbps(s.buffered_bytes, s.reachable_ms) {
-            Some(kbps) => format!("~{kbps} kbps (measured)"),
-            None => "not measured yet".to_string(),
+        match s.input_bytes_per_sec {
+            0 => "not measured yet".to_string(),
+            rate => format!("~{} kbps (measured)", rate * 8 / 1000),
         }
     ));
     out.push_str(&format!("overlay:        {}\n", s.overlay_enabled));
@@ -1673,14 +1767,7 @@ async fn support_diagnostics(
         .map(|g| g.clone())
         .unwrap_or_else(|_| UpdateStatus::idle());
 
-    secrets.push(dto.publish_token.clone());
-    secrets.push(dto.vertical_publish_token.clone());
-    secrets.push(state.overlay_token.clone());
-    secrets.extend(audience.secrets().await);
-    extend_tiktok_secrets(&state, &mut secrets).await;
-    if let Ok(Ok(Some(password))) = tokio::task::spawn_blocking(obs_scenes::password).await {
-        secrets.push(password);
-    }
+    secrets.extend(report_secrets(&state, &audience).await);
 
     Ok(support_report(&Diagnostics {
         version: env!("CARGO_PKG_VERSION"),
@@ -1712,9 +1799,7 @@ async fn set_overlay(enabled: bool, state: State<'_, AppState>) -> Result<(), St
 
 async fn do_set_overlay(enabled: bool, state: &AppState) -> Result<(), String> {
     if enabled && state.overlay_token.is_empty() {
-        return Err(
-            "Could not read the saved OBS or delay badge key. Restart Mora and try again.".into(),
-        );
+        return Err(KEY_UNREADABLE.into());
     }
     // Lock order: overlay → relay → destinations. The reader closure below takes the relay
     // lock, but only from inside the server task, never while this guard is held.
@@ -1773,12 +1858,9 @@ async fn do_set_overlay(enabled: bool, state: &AppState) -> Result<(), String> {
 #[tauri::command]
 async fn audience_snapshot(
     service: State<'_, audience::Service>,
-    after: Option<u64>,
-    include_messages: Option<bool>,
 ) -> Result<audience::Update, String> {
-    Ok(service
-        .updates(after, include_messages.unwrap_or(true), "stream")
-        .await)
+    // The panel shows chat states and settings; messages go to the docks and the browser sources.
+    Ok(service.updates(None, false, "stream").await)
 }
 #[tauri::command]
 async fn audience_connect(
@@ -1880,6 +1962,7 @@ async fn audience_dock_status(
 #[tauri::command]
 async fn audience_dock_add_obs(
     app: tauri::AppHandle,
+    viewers: Option<bool>,
     service: State<'_, audience::Service>,
     state: State<'_, AppState>,
 ) -> Result<&'static str, String> {
@@ -1890,8 +1973,46 @@ async fn audience_dock_add_obs(
     service.start_dock().await?;
     let appdata = std::env::var_os("APPDATA").ok_or("OBS settings were not found.")?;
     service
-        .dock_add_to_obs(std::path::PathBuf::from(appdata), obs_memory(&app)?)
+        .dock_add_to_obs(
+            std::path::PathBuf::from(appdata),
+            obs_memory(&app)?,
+            viewers.unwrap_or(false),
+        )
         .await
+}
+/// What OBS needs to send to Mora: the same server and key Setup shows.
+fn obs_stream_target(state: &AppState) -> audience::ObsStreamTarget {
+    audience::ObsStreamTarget {
+        server: ingest_url(state),
+        key: state.publish_token.clone(),
+    }
+}
+#[tauri::command]
+async fn obs_stream_status(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<audience::ObsStreamStatus, String> {
+    let appdata = std::env::var_os("APPDATA").ok_or("OBS settings were not found.")?;
+    audience::obs_stream_status(appdata.into(), obs_memory(&app)?, obs_stream_target(&state)).await
+}
+#[tauri::command]
+async fn obs_stream_set_up(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<&'static str, String> {
+    let _edit = state.obs_ini_edit.lock().await;
+    if state.restarting.load(Ordering::SeqCst) {
+        return Err("Restarting Mora…".into());
+    }
+    if state.publish_token.is_empty() {
+        return Err(KEY_UNREADABLE.into());
+    }
+    let appdata = std::env::var_os("APPDATA").ok_or("OBS settings were not found.")?;
+    audience::obs_stream_set_up(appdata.into(), obs_memory(&app)?, obs_stream_target(&state)).await
+}
+/// The address OBS sends to.
+fn ingest_url(state: &AppState) -> String {
+    format!("rtmp://127.0.0.1:{}/live", state.ingest_port)
 }
 /// Where Mora keeps the path of the OBS it last saw running (found a portable OBS).
 fn obs_memory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -1904,12 +2025,24 @@ fn obs_memory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
 #[tauri::command]
 async fn audience_dock_in_obs(
     app: tauri::AppHandle,
+    viewers: Option<bool>,
     service: State<'_, audience::Service>,
 ) -> Result<&'static str, String> {
     let appdata = std::env::var_os("APPDATA").ok_or("OBS settings were not found.")?;
     service
-        .dock_in_obs(std::path::PathBuf::from(appdata), obs_memory(&app)?)
+        .dock_in_obs(
+            std::path::PathBuf::from(appdata),
+            obs_memory(&app)?,
+            viewers.unwrap_or(false),
+        )
         .await
+}
+#[tauri::command]
+async fn audience_viewers_show(
+    show: String,
+    service: State<'_, audience::Service>,
+) -> Result<(), String> {
+    service.viewers_show(&show).await
 }
 #[tauri::command]
 async fn audience_dock_new_link(
@@ -1948,7 +2081,11 @@ async fn audience_emote_image(
 async fn set_delay(secs: i64, state: State<'_, AppState>) -> Result<(), String> {
     let _transition = state.delay_control.lock().await;
     if let Some(h) = state.relay.lock().await.as_ref() {
-        h.set_delay_secs(secs).await;
+        // The panel locks its delay controls while the last delayed seconds air after OBS stops.
+        // A press already on its way must not cut that ending off. Shortcuts still work.
+        if h.snapshot().await.conn != "ending" {
+            h.set_delay_secs(secs).await;
+        }
     }
     Ok(())
 }
@@ -2084,10 +2221,7 @@ async fn end_broadcast_now(
         false
     };
     if ended {
-        if let Some(service) = &state.tiktok {
-            service.observe(None, false, false).await;
-        }
-        finish_stream_summary(&state, &audience, health::now_ms()).await;
+        close_broadcast(&state, &audience).await;
     }
     Ok(())
 }
@@ -2098,7 +2232,7 @@ async fn stop_relay(
     state: State<'_, AppState>,
     audience: State<'_, audience::Service>,
 ) -> Result<(), String> {
-    let _transition = state.delay_control.lock().await;
+    let transition = state.delay_control.lock().await;
     // Stop like OBS stopping: disconnect OBS and close the listener, but let the delayed tail
     // reach viewers. The health tick retires the relay once the tail has aired.
     let airing = match state.relay.lock().await.as_ref() {
@@ -2108,15 +2242,32 @@ async fn stop_relay(
         }
         None => false,
     };
-    if !airing {
-        retire_stopped_relay(&state, &audience).await;
+    let stopped = !airing && shut_down_stopped_relay(&state).await;
+    // Ending a TikTok room can wait on Streamlabs; Start and the shortcuts must not wait with it.
+    drop(transition);
+    if stopped {
+        close_broadcast(&state, &audience).await;
     }
     Ok(())
+}
+
+/// The bookkeeping after a broadcast's last frame: save the summary, then end a TikTok room.
+async fn close_broadcast(state: &AppState, audience: &audience::Service) {
+    finish_stream_summary(state, audience, health::now_ms()).await;
+    if let Some(service) = &state.tiktok {
+        service.observe(None, false, false).await;
+    }
 }
 
 /// Shut down a relay whose ingest was closed by Stop once nothing is airing. A relay that is
 /// accepting (a fresh start) or still airing its tail is left alone.
 async fn retire_stopped_relay(state: &AppState, audience: &audience::Service) {
+    if shut_down_stopped_relay(state).await {
+        close_broadcast(state, audience).await;
+    }
+}
+
+async fn shut_down_stopped_relay(state: &AppState) -> bool {
     let handle = {
         let mut guard = state.relay.lock().await;
         match guard.as_ref() {
@@ -2125,12 +2276,9 @@ async fn retire_stopped_relay(state: &AppState, audience: &audience::Service) {
         }
     };
     // Shut down outside the guard so the lock is not held across the teardown await.
-    let Some(h) = handle else { return };
+    let Some(h) = handle else { return false };
     h.shutdown().await;
-    if let Some(service) = &state.tiktok {
-        service.observe(None, false, false).await;
-    }
-    finish_stream_summary(state, audience, health::now_ms()).await;
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2210,6 +2358,12 @@ struct UiThreadId(u32);
 /// The user explicitly chose to end an active broadcast. Join the ingest and egress
 /// shutdown long enough for the normal deleteStream path, but never leave Close hung.
 async fn shutdown_and_exit(app: &tauri::AppHandle, state: &AppState) {
+    if let Some(service) = &state.tiktok {
+        // Ending the room waits on Streamlabs, up to 20 s; the panel says so meanwhile.
+        if service.room_unfinished().await {
+            let _ = app.emit("mora://closing", ());
+        }
+    }
     let stopped = timeout(Duration::from_secs(5), async {
         let _edit = state.destination_mutation.lock().await;
         let relay = state.relay.lock().await.take();
@@ -2300,11 +2454,15 @@ async fn restart_blocker(state: &AppState, broadcasting: bool) -> Option<&'stati
 }
 
 /// Orders the decision against both inputs publishing, the updater committing and OBS writing.
-async fn take_idle_for_restart(state: &AppState) -> Result<Option<RelayHandle>, String> {
-    let _observation = state
-        .tiktok_observation
-        .try_lock()
-        .map_err(|_| RESTART_TIKTOK)?;
+/// `keep_settings` refuses while damaged settings wait for repair; deleting everything does not
+/// need them.
+async fn take_idle(state: &AppState, keep_settings: bool) -> Result<Option<RelayHandle>, String> {
+    // The TikTok watcher holds this for each quarter-second pass, so a busy lock is only a
+    // reason to refuse once it stays busy.
+    let _observation =
+        tokio::time::timeout(Duration::from_secs(2), state.tiktok_observation.lock())
+            .await
+            .map_err(|_| RESTART_TIKTOK)?;
     let _obs = state.obs_ini_edit.try_lock().map_err(|_| RESTART_OBS)?;
     let _panel_edit = state.panel_mutation.lock().await;
     let _dest_edit = state.destination_mutation.lock().await;
@@ -2316,13 +2474,14 @@ async fn take_idle_for_restart(state: &AppState) -> Result<Option<RelayHandle>, 
         Some(service) => service.room_unfinished().await,
         None => false,
     };
-    let damaged = state
-        .panel
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .view()
-        .load_error
-        .is_some();
+    let damaged = keep_settings
+        && state
+            .panel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .view()
+            .load_error
+            .is_some();
     if let Some(reason) = restart_reason(
         false,
         state.update_installing.load(Ordering::SeqCst),
@@ -2367,7 +2526,7 @@ async fn finish_idle_restart(
 
 #[tauri::command]
 async fn restart_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let relay = take_idle_for_restart(&state).await?;
+    let relay = take_idle(&state, true).await?;
     finish_idle_restart(&state, &app.state::<audience::Service>(), relay).await;
     app.request_restart();
     Ok(())
@@ -2416,6 +2575,11 @@ async fn set_shortcut(
     })
 }
 
+#[tauri::command]
+fn record_shortcut(recording: bool) {
+    hotkeys::record(recording);
+}
+
 const BARE_SHORTCUT: &str = "Add Ctrl, Alt or Win, or use F1–F24.";
 
 /// A bare letter or Space would fire on every press while typing in chat or a game, so a new
@@ -2439,14 +2603,7 @@ fn bind_shortcut(action: &str, accel: &str) -> Result<(), String> {
     if !panel_settings::SHORTCUT_ACTIONS.contains(&action) {
         return Err("unknown shortcut".into());
     }
-    if accel.is_empty() {
-        return hotkeys::set(action, Vec::new());
-    }
-    let keys = hotkeys::accel_to_vkset(accel).ok_or("that key isn't supported")?;
-    if keys.len() > 3 {
-        return Err("use up to 3 keys".into());
-    }
-    hotkeys::set(action, keys)
+    hotkeys::set(action, hotkeys::parse(accel)?)
 }
 
 fn check_panel_writable(state: &AppState) -> Result<(), String> {
@@ -2558,6 +2715,7 @@ async fn set_panel_preferences(
     setup_seen: Option<bool>,
     encoder: Option<String>,
     language: Option<String>,
+    shortcut_sound: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let _edit = state.panel_mutation.lock().await;
@@ -2577,6 +2735,9 @@ async fn set_panel_preferences(
             }
             if let Some(language) = language {
                 s.language = Some(language);
+            }
+            if let Some(on) = shortcut_sound {
+                s.shortcut_sound = on;
             }
         })
 }
@@ -2599,25 +2760,12 @@ fn apply_panel_settings(app: &tauri::AppHandle) -> Vec<(String, Vec<u32>)> {
             }
         });
     }
-    let mut bindings = Vec::new();
-    for (action, accel) in &settings.shortcuts {
-        if accel.is_empty() {
-            continue;
-        }
-        match hotkeys::accel_to_vkset(accel) {
-            Some(keys) if keys.len() <= 3 => bindings.push((action.clone(), keys)),
-            _ => tracing::warn!(%action, "saved shortcut is not supported; left unset"),
-        }
-    }
-    bindings
-}
-
-/// Payload of `mora://hotkey`. The webview only refreshes on it; the fields describe the change.
-#[derive(serde::Serialize, Clone)]
-struct HotkeyEvent {
-    add: bool,
-    running: bool,
-    secs: i64,
+    settings
+        .shortcuts
+        .iter()
+        .filter_map(|(action, accel)| Some((action.clone(), hotkeys::parse(accel).ok()?)))
+        .filter(|(_, keys)| !keys.is_empty())
+        .collect()
 }
 
 /// Fire a delay change from a global hotkey: apply 30 s, 60 s or 2 min, cut back to live, or
@@ -2627,14 +2775,18 @@ pub(crate) fn apply_hotkey(app: tauri::AppHandle, action: String) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let (running, secs) = apply_hotkey_delay(&state, &action).await;
-        let _ = app.emit(
-            "mora://hotkey",
-            HotkeyEvent {
-                add: matches!(action.as_str(), "add" | "p60" | "p120"),
-                running,
-                secs,
-            },
-        );
+        // Heard over a full-screen game, where the panel's own confirmation is hidden.
+        let confirm = running
+            && state
+                .panel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .settings()
+                .shortcut_sound;
+        if confirm && !play_sound(include_bytes!("shortcut.wav")) {
+            tracing::warn!("shortcut sound could not be played");
+        }
+        let _ = app.emit("mora://hotkey", ());
         tracing::info!(%action, delay_s = secs, running, "global hotkey fired");
     });
 }
@@ -2646,16 +2798,16 @@ async fn apply_hotkey_delay(state: &AppState, action: &str) -> (bool, i64) {
         "ahead30" => Some(30),
         _ => None,
     };
+    let preset = match action {
+        "add" => 30,
+        "p60" => 60,
+        "p120" => 120,
+        _ => 0,
+    };
     let guard = state.relay.lock().await;
     let Some(relay) = guard.as_ref() else {
         // Nothing to jump ahead of before a broadcast; a preset reports what it would apply.
-        let wanted = match action {
-            "add" => 30,
-            "p60" => 60,
-            "p120" => 120,
-            _ => 0,
-        };
-        return (false, wanted);
+        return (false, preset);
     };
     let wanted = match ahead {
         Some(skip) => {
@@ -2669,12 +2821,7 @@ async fn apply_hotkey_delay(state: &AppState, action: &str) -> (bool, i64) {
             };
             ((from_ms.max(0) + 500) / 1000 - skip).max(0)
         }
-        None => match action {
-            "add" => 30,
-            "p60" => 60,
-            "p120" => 120,
-            _ => 0,
-        },
+        None => preset,
     };
     relay.set_delay_secs(wanted).await;
     (true, relay.snapshot().await.target_ms.max(0) / 1000)
@@ -2967,7 +3114,7 @@ async fn check_once(app: &tauri::AppHandle, store: &StdMutex<UpdateStatus>) -> C
     if let Some(h) = idle_handle {
         restore = Some(ListenerSettings {
             max_delay_secs: h.max_delay_secs(),
-            delay_secs: (h.snapshot().await.target_ms.max(0) / 1000) as u32,
+            delay_secs: (h.snapshot().await.chosen_ms.max(0) / 1000) as u32,
         });
         h.shutdown().await;
     }
@@ -2995,9 +3142,6 @@ async fn fail_install(
     version: String,
     restore: Option<ListenerSettings>,
 ) -> CheckOutcome {
-    app.state::<AppState>()
-        .update_installing
-        .store(false, Ordering::SeqCst);
     publish_status(app, store, update_phase::ERROR, version, 0);
     let state = app.state::<AppState>();
     if let Err(error) = recover_saved_listener(&state, restore).await {
@@ -3064,6 +3208,9 @@ async fn run_health_watch(app: tauri::AppHandle) {
         tokio::time::sleep(HEALTH_TICK).await;
         let state = app.state::<AppState>();
         retire_stopped_relay(&state, &app.state::<audience::Service>()).await;
+        if state.summary.lock().await.take_finished() {
+            let _ = app.emit("mora://last-stream", ());
+        }
         let outputs = enabled_output_services(&state.destinations.lock().await);
         app.state::<audience::Service>()
             .set_stream_outputs(outputs)
@@ -3078,6 +3225,9 @@ async fn run_health_watch(app: tauri::AppHandle) {
         let Some((snap, targets)) = observed else {
             app.state::<audience::Service>().set_dock_delay_ms(0);
             app.state::<audience::Service>().set_broadcasting(false);
+            app.state::<audience::Service>()
+                .set_air(audience::Air::default())
+                .await;
             // Stopped. Keep the events - they are what someone reads *after* a broadcast that
             // went wrong - but drop the baseline so the next one does not diff its first tick
             // against a dead session.
@@ -3091,10 +3241,18 @@ async fn run_health_watch(app: tauri::AppHandle) {
                 .observe(tokio::time::Instant::now(), false, false, None, &[]);
             continue;
         };
+        let targets = observed_outputs(&state, targets).await;
         app.state::<audience::Service>()
             .set_dock_delay_ms(overlay_delay_ms(&snap));
         app.state::<audience::Service>()
             .set_broadcasting(snap.broadcasting);
+        let air = dock_air(
+            &state.destinations.lock().await,
+            &snap,
+            &targets,
+            std::time::Instant::now(),
+        );
+        app.state::<audience::Service>().set_air(air).await;
         observe_stream_summary(
             &state,
             &app.state::<audience::Service>(),
@@ -3160,6 +3318,9 @@ async fn run_health_watch(app: tauri::AppHandle) {
             delay_ms: snap.delay_ms,
             timing_resets: snap.timing_resets,
             timing_reset_ms: snap.timing_reset_ms,
+            output_started: snap.output_started,
+            chosen_ms: snap.chosen_ms,
+            lowered_to_ms: snap.lowered_to_ms,
         };
         health.observe(health::now_ms(), relay, &dests);
     }
@@ -3194,15 +3355,19 @@ async fn observe_stream_summary(
         finish_stream_summary(state, audience, now_ms).await;
         return;
     }
+    let started = state.summary.lock().await.active_id() != Some(snap.broadcast_id);
+    // The summary keeps every secret it has seen until the broadcast ends, so the vault is read
+    // once per broadcast and only keys that can change during one are read each second.
+    let secrets = if started {
+        finish_stream_summary(state, audience, now_ms).await;
+        report_secrets(state, audience).await
+    } else {
+        let mut keys = destination_redactions(&state.destinations.lock().await);
+        extend_tiktok_secrets(state, &mut keys).await;
+        keys
+    };
     let mut summary = state.summary.lock().await;
-    let mut secrets = destination_redactions(&state.destinations.lock().await);
-    if summary.active_id() != Some(snap.broadcast_id) {
-        if summary.active_id().is_some() {
-            let chat = audience.end_summary().await;
-            if let Err(error) = summary.finish(now_ms, summary_tick_ms(), chat) {
-                tracing::warn!(%error, "last-stream summary could not be saved");
-            }
-        }
+    if started {
         audience.begin_summary().await;
         summary.start(
             snap.broadcast_id,
@@ -3215,17 +3380,7 @@ async fn observe_stream_summary(
             snap.forced_cuts,
             snap.timing_resets,
         );
-        // Credential Manager is a blocking call: read the OBS password once per broadcast.
-        // The summary keeps every secret it has seen until the broadcast ends.
-        if let Ok(Ok(Some(password))) = tokio::task::spawn_blocking(obs_scenes::password).await {
-            secrets.push(password);
-        }
     }
-    secrets.push(state.publish_token.clone());
-    secrets.push(state.vertical_publish_token.clone());
-    secrets.push(state.overlay_token.clone());
-    secrets.extend(audience.secrets().await);
-    extend_tiktok_secrets(state, &mut secrets).await;
     let samples: Vec<_> = targets
         .iter()
         .map(|target| stream_summary::OutputSample {
@@ -3245,6 +3400,20 @@ async fn observe_stream_summary(
         &samples,
         &secrets,
     );
+    audience.sample_summary_viewers().await;
+}
+
+/// Plays a bundled sound without waiting for it. `'static`, because Windows reads it later.
+fn play_sound(wav: &'static [u8]) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+        PlaySoundW(
+            wav.as_ptr() as *const u16,
+            std::ptr::null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        ) != 0
+    }
 }
 
 async fn send_alert(
@@ -3254,15 +3423,7 @@ async fn send_alert(
     alert: alerts::Alert,
     settings: &alerts::Settings,
 ) -> Result<(), String> {
-    let mut secrets = destination_redactions(&state.destinations.lock().await);
-    secrets.push(state.publish_token.clone());
-    secrets.push(state.vertical_publish_token.clone());
-    secrets.push(state.overlay_token.clone());
-    secrets.extend(audience.secrets().await);
-    extend_tiktok_secrets(state, &mut secrets).await;
-    if let Ok(Ok(Some(password))) = tokio::task::spawn_blocking(obs_scenes::password).await {
-        secrets.push(password);
-    }
+    let secrets = report_secrets(state, audience).await;
     let language = state
         .panel
         .lock()
@@ -3272,22 +3433,8 @@ async fn send_alert(
     let title = scrub(title, &secrets);
     let body = scrub(body.to_owned(), &secrets);
     let mut failures = Vec::new();
-    if settings.sound {
-        #[cfg(windows)]
-        let played = unsafe {
-            use windows_sys::Win32::Media::Audio::{
-                PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
-            };
-            static WAV: &[u8] = include_bytes!("alert.wav");
-            PlaySoundW(
-                WAV.as_ptr() as *const u16,
-                std::ptr::null_mut(),
-                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-            ) != 0
-        };
-        if !played {
-            failures.push("sound");
-        }
+    if settings.sound && !play_sound(include_bytes!("alert.wav")) {
+        failures.push("sound");
     }
     if settings.notification {
         use tauri_plugin_notification::NotificationExt;
@@ -3344,9 +3491,7 @@ async fn obs_scene_status(state: State<'_, AppState>) -> Result<obs_scenes::View
 
 async fn aitum_exchange(state: &AppState, setup: bool) -> Result<aitum::View, String> {
     if setup && state.vertical_publish_token.is_empty() {
-        return Err(
-            "Could not read the saved OBS or delay badge key. Restart Mora and try again.".into(),
-        );
+        return Err(KEY_UNREADABLE.into());
     }
     let mut control = state.aitum.try_lock().map_err(|_| {
         "Aitum setup or detection is already in progress. Try again when it finishes."
@@ -3447,6 +3592,16 @@ fn shell_open(target: &std::ffi::OsStr) -> bool {
         };
         result as isize > 32
     }
+}
+
+/// The public issue form. The report is on the clipboard, never in this address.
+#[tauri::command]
+fn open_issue_page() -> Result<(), String> {
+    const ISSUES: &str = "https://github.com/ahizechi/Mora/issues/new";
+    if !shell_open(std::ffi::OsStr::new(ISSUES)) {
+        return Err("Could not open GitHub in the default browser.".into());
+    }
+    Ok(())
 }
 
 /// The installer bundles the guide beside Mora; the webview cannot choose what opens.
@@ -3619,6 +3774,12 @@ macro_rules! command_allowlist {
             tiktok_access_help,
             donation_info,
             open_donation_wallet,
+            open_issue_page,
+            obs_stream_status,
+            obs_stream_set_up,
+            user_data::back_up_settings,
+            user_data::restore_settings,
+            user_data::delete_all_data,
             tiktok_connect,
             tiktok_login,
             tiktok_cancel_login,
@@ -3637,6 +3798,7 @@ macro_rules! command_allowlist {
             end_broadcast_now,
             set_target,
             set_shortcut,
+            record_shortcut,
             get_panel_settings,
             set_panel_preferences,
             window_prefs::window_preferences,
@@ -3671,6 +3833,7 @@ macro_rules! command_allowlist {
             audience_dock_status,
             audience_dock_add_obs,
             audience_dock_in_obs,
+            audience_viewers_show,
             audience_dock_new_link,
             audience_dock_look,
             audience_set_settings,
@@ -3686,7 +3849,7 @@ macro_rules! command_allowlist {
 }
 
 fn automatic_updates_allowed(debug: bool, executable: &std::path::Path) -> bool {
-    app_logging::resolve_mode(debug, executable, None).1 == "packaged-build"
+    app_logging::is_packaged(debug, executable)
 }
 
 fn fixed_panel_size(width: u32, height: u32, scale: f64) -> (f64, f64) {
@@ -3774,6 +3937,10 @@ fn main() {
             }
             if upgrade {
                 forget_legacy_licence_credential();
+                // The removed subscription build cached a signed pass here.
+                if let Some(dir) = data_dir.as_deref() {
+                    let _ = std::fs::remove_file(dir.join("licence-pass.json"));
+                }
                 if saved && !destination_load_error {
                     if let Some(dir) = data_dir.as_deref() {
                         save_schema(dir);
@@ -3794,10 +3961,6 @@ fn main() {
                 tauri::async_runtime::block_on(chat.settings_at(dir.join("chat-settings.json")));
                 tauri::async_runtime::block_on(chat.resume());
                 tauri::async_runtime::block_on(chat.restore_overlay());
-            }
-            // The removed subscription build cached a signed pass here; nothing reads it now.
-            if let Ok(dir) = app.path().app_data_dir() {
-                let _ = std::fs::remove_file(dir.join("licence-pass.json"));
             }
             app.manage(AppState {
                 tiktok: tauri::async_runtime::block_on(tiktok_live::Service::load()).ok(),
@@ -3979,6 +4142,7 @@ fn main() {
             if let Some(mut guard) = log_guard.take() {
                 guard.shutdown();
             }
+            user_data::finish_deletion(_app);
         }
         #[cfg(windows)]
         if matches!(_event, tauri::RunEvent::Exit) {
@@ -4066,6 +4230,81 @@ mod tests {
             ..rtmp::Snapshot::default()
         };
         assert_eq!(overlay_delay_ms(&idle), 0);
+    }
+
+    /// The viewers dock's on-air clock is the panel's, and a platform is Dropped only while
+    /// Mora is on air and every enabled output to it is retrying.
+    #[test]
+    fn viewers_dock_marks_a_platform_dropped_only_while_on_air() {
+        let output = |id: &str, url: &str| -> Destination {
+            serde_json::from_value(serde_json::json!({"id":id,"name":id,"url":url})).unwrap()
+        };
+        let saved = vec![
+            output("tw", "rtmp://live.twitch.tv/app/key-one"),
+            output("tw2", "rtmp://live.twitch.tv/app/key-two"),
+            output("yt", "rtmp://a.rtmp.youtube.com/live2/key-three"),
+        ];
+        let target = |id: &str, state: &'static str| TargetSnapshot {
+            id: 1,
+            destination_id: id.into(),
+            name: id.into(),
+            host: "example.com".into(),
+            state,
+            enabled: true,
+            error: None,
+            dropped: 0,
+            skipped: 0,
+            catch_up_skips: 0,
+        };
+        let now = std::time::Instant::now();
+        let airing = rtmp::Snapshot {
+            broadcasting: true,
+            output_started: true,
+            elapsed_ms: 90_000,
+            ..rtmp::Snapshot::default()
+        };
+        let air = dock_air(
+            &saved,
+            &airing,
+            &[
+                target("tw", "retrying"),
+                target("tw2", "live"),
+                target("yt", "retrying"),
+            ],
+            now,
+        );
+        assert_eq!(
+            air.dropped,
+            [false, true, false, false],
+            "one live Twitch output keeps Twitch up"
+        );
+        assert_eq!(
+            air.since.map(|since| now - since),
+            Some(Duration::from_millis(90_000))
+        );
+        let air = dock_air(
+            &saved,
+            &airing,
+            &[target("tw", "retrying"), target("tw2", "retrying")],
+            now,
+        );
+        assert_eq!(
+            air.dropped,
+            [true, false, false, false],
+            "a platform with no output state yet is not dropped"
+        );
+        let holding = rtmp::Snapshot {
+            output_started: false,
+            ..airing.clone()
+        };
+        assert_eq!(
+            dock_air(&saved, &holding, &[target("tw", "retrying")], now).dropped,
+            [false; 4]
+        );
+        assert_eq!(
+            dock_air(&saved, &rtmp::Snapshot::default(), &[], now),
+            audience::Air::default()
+        );
     }
 
     #[test]
@@ -4292,7 +4531,7 @@ mod tests {
             "released builds stored no language, so an import keeps the English default"
         );
 
-        set_panel_preferences(Some(60), None, None, Some("en".into()), state.clone())
+        set_panel_preferences(Some(60), None, None, Some("en".into()), None, state.clone())
             .await
             .unwrap();
         assert!(import_legacy_panel(legacy(), state.clone())
@@ -4307,9 +4546,16 @@ mod tests {
             ),
             (60, Some("en"))
         );
-        set_panel_preferences(None, None, None, Some("unknown".into()), state.clone())
-            .await
-            .unwrap();
+        set_panel_preferences(
+            None,
+            None,
+            None,
+            Some("unknown".into()),
+            None,
+            state.clone(),
+        )
+        .await
+        .unwrap();
         disk.load(path);
         assert_eq!(disk.settings().language.as_deref(), Some("en"));
         do_set_overlay(false, &state).await.unwrap();
@@ -4414,6 +4660,13 @@ mod tests {
         }))
         .unwrap();
         assert!(validate_destinations(std::slice::from_ref(&d)).is_ok());
+        let mut long = d.clone();
+        long.tiktok = None;
+        long.url = format!("rtmp://example.invalid/live/{}", "k".repeat(1_400));
+        assert!(matches!(
+            validate_destinations(&[long]),
+            Err(DestinationEditError::Worded { message, .. }) if message.contains("too long")
+        ));
         assert!(specs(std::slice::from_ref(&d)).is_empty());
         let dto = destination_dtos(&[d], &[]);
         assert_eq!(dto[0].service, "tiktok");
@@ -4610,6 +4863,26 @@ mod tests {
             CloseDecision::Exit
         );
         assert!(acknowledged.first_sent_at.is_none() && !acknowledged.acknowledged);
+    }
+
+    #[tokio::test]
+    async fn a_taken_obs_port_says_how_to_recover_and_starts_once_it_is_free() {
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let state = AppState {
+            ingest_port: port,
+            update_installing: AtomicBool::new(false),
+            ..app_state_gated()
+        };
+        *state.destinations.lock().await = vec![fixture_destination("A")];
+        assert_eq!(
+            do_start(&state, 120, Some(0)).await.unwrap_err(),
+            format!("Another app is using port {port}, which OBS needs to reach Mora. Close that app, then try again.")
+        );
+        drop(other);
+        do_start(&state, 120, Some(0)).await.unwrap();
+        let relay = state.relay.lock().await.take().unwrap();
+        relay.shutdown().await;
     }
 
     #[tokio::test]
@@ -4832,7 +5105,7 @@ mod tests {
         assert_eq!(failure["applied_id"], "pending");
         assert_eq!(
             failure["message"],
-            "Outputs apply this session. Save again before closing Mora. {reason}"
+            "Outputs work until Mora closes but weren't saved. Save again. {reason}"
         );
         assert_eq!(failure["fields"]["reason"], "synthetic storage failure");
         assert!(!failure.to_string().contains("write-only-sentinel"));
@@ -5003,7 +5276,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(
-            matches!(stale, DestinationEditError::Rejected(message) if message.contains("no such destination"))
+            matches!(stale, DestinationEditError::Rejected(message) if message.contains("That output no longer exists"))
         );
         assert_destination_views(&state, &saved).await;
         state.relay.lock().await.take().unwrap().shutdown().await;
@@ -5045,7 +5318,7 @@ mod tests {
         };
         let (edited, ()) = tokio::join!(edit, start);
         assert!(
-            matches!(edited.unwrap_err(), DestinationEditError::Applied {message,..} if message.starts_with("Outputs apply this session"))
+            matches!(edited.unwrap_err(), DestinationEditError::Applied {message,..} if message.starts_with("Outputs work until Mora closes"))
         );
         assert!(!state.destinations.lock().await[0].enabled);
         assert!(
@@ -5094,15 +5367,15 @@ mod tests {
     #[tokio::test]
     async fn idle_restart_excludes_ini_edits_updates_and_listener_restarts() {
         let state = app_state_gated();
-        assert!(matches!(take_idle_for_restart(&state).await, Err(ref e) if e == RESTART_UPDATE));
+        assert!(matches!(take_idle(&state, true).await, Err(ref e) if e == RESTART_UPDATE));
         state.update_installing.store(false, Ordering::SeqCst);
         let edit = state.obs_ini_edit.lock().await;
-        assert!(matches!(take_idle_for_restart(&state).await, Err(ref e) if e == RESTART_OBS));
+        assert!(matches!(take_idle(&state, true).await, Err(ref e) if e == RESTART_OBS));
         drop(edit);
         let room = state.tiktok_observation.lock().await;
-        assert!(matches!(take_idle_for_restart(&state).await, Err(ref e) if e == RESTART_TIKTOK));
+        assert!(matches!(take_idle(&state, true).await, Err(ref e) if e == RESTART_TIKTOK));
         drop(room);
-        assert!(take_idle_for_restart(&state).await.unwrap().is_none());
+        assert!(take_idle(&state, true).await.unwrap().is_none());
         assert!(do_start(&state, 120, None)
             .await
             .unwrap_err()
@@ -5115,7 +5388,7 @@ mod tests {
         state.update_installing.store(false, Ordering::SeqCst);
         let audience = audience::Service::new();
         let _stalled = state.overlay.lock().await;
-        let relay = take_idle_for_restart(&state).await.unwrap();
+        let relay = take_idle(&state, true).await.unwrap();
         timeout(
             Duration::from_secs(6),
             finish_idle_restart(&state, &audience, relay),
@@ -5351,10 +5624,11 @@ mod tests {
             starting_in_ms: 0,
             ending_in_ms: 0,
             target_ms: 0,
+            chosen_ms: 0,
+            lowered_to_ms: None,
             reachable_ms: 0,
             buffered_bytes: 0,
             gop_ms: 0,
-            capacity_bytes: 0,
             achievable_max_delay_ms: 120_000,
             input_bytes_per_sec: 0,
             broadcasting: false,
@@ -5370,11 +5644,9 @@ mod tests {
             running: false,
             publish_token: "mora-local-token".into(),
             ingest_url: "rtmp://127.0.0.1:1935/live".into(),
-            has_key: true,
             destinations: dtos,
             overlay_enabled: false,
             overlay_url: "http://127.0.0.1:3737/overlay?token=overlay-token".into(),
-            target_setting_secs: 30,
             restart_blocker: None,
         };
         let envelope = serde_json::to_string(&dto).expect("StateDto serializes");
@@ -5421,12 +5693,13 @@ mod support_report_tests {
             starting_in_ms: 0,
             ending_in_ms: 0,
             target_ms: 30_000,
+            chosen_ms: 30_000,
+            lowered_to_ms: None,
             reachable_ms: 32_000,
             buffered_bytes: 3_000_000,
             gop_ms: 2_000,
-            capacity_bytes: 27_600_000,
             achievable_max_delay_ms: 120_000,
-            input_bytes_per_sec: 0,
+            input_bytes_per_sec: 93_750,
             broadcasting: true,
             elapsed_ms: 0,
             forced_cuts: 1,
@@ -5448,7 +5721,6 @@ mod support_report_tests {
             running: true,
             publish_token: PUBLISH_TOKEN.into(),
             ingest_url: "rtmp://127.0.0.1:1935/live".into(),
-            has_key: true,
             destinations: vec![DestinationDto {
                 tiktok: None,
                 orientation: "landscape".into(),
@@ -5467,7 +5739,6 @@ mod support_report_tests {
             }],
             overlay_enabled: true,
             overlay_url: format!("http://127.0.0.1:3737/overlay?token={OVERLAY_TOKEN}"),
-            target_setting_secs: 30,
             restart_blocker: None,
         }
     }
@@ -5594,7 +5865,7 @@ mod support_report_tests {
                 "the report should carry `{expected}`:\n{report}"
             );
         }
-        // ~750 kB/s over 32 s ≈ 750 kbps: a measurement, and labelled as one.
+        // 93,750 bytes/s is 750 kbps: a measurement, and labelled as one.
         assert!(
             report.contains("stream rate:    ~750 kbps (measured)"),
             "the measured rate should be reported:\n{report}"
@@ -5612,6 +5883,7 @@ mod support_report_tests {
             conn: "waiting".into(),
             reachable_ms: 0,
             buffered_bytes: 0,
+            input_bytes_per_sec: 0,
             gop_ms: 0,
             running: false,
             destinations: vec![],
@@ -5630,9 +5902,6 @@ mod support_report_tests {
             report.contains("(none configured)"),
             "an empty destination list should be explicit:\n{report}"
         );
-        // A partial first GOP is not a measurement.
-        assert_eq!(measured_kbps(200_000, 1_500), None);
-        assert_eq!(measured_kbps(3_000_000, 32_000), Some(750));
     }
 
     /// Length is not evidence. A known credential is redacted however short it is - only the empty
@@ -5774,26 +6043,6 @@ mod support_report_tests {
             !same.contains(OLD_KEY) && !same.contains("OLDSENTINELkey"),
             "one snapshot must redact what that snapshot rendered:\n{same}"
         );
-    }
-
-    /// The measured rate is computed from raw milliseconds, so a window that is a fraction of a
-    /// second short of a whole second is not rounded into a different verdict. 3,367,500 B over
-    /// 4,490 ms is exactly 6,000 kbps.
-    #[test]
-    fn the_measured_rate_uses_raw_milliseconds() {
-        assert_eq!(measured_kbps(3_367_500, 4_490), Some(6_000));
-        // Rounding 4,490 ms up to 5 s would report 5,388 kbps and hide a stream at the ceiling;
-        // rounding down to 4 s would report 6,735 kbps and warn about one that is fine.
-        assert_ne!(measured_kbps(3_367_500, 4_490), Some(5_388));
-        assert_ne!(measured_kbps(3_367_500, 4_490), Some(6_735));
-    }
-
-    /// The report is read-only and offline. It reads a state snapshot; there is no branch in it
-    /// that starts, stops or fetches anything.
-    #[test]
-    fn the_report_is_a_pure_read() {
-        let state = hostile_state();
-        assert_eq!(report_of(&state), report_of(&state));
     }
 
     #[test]

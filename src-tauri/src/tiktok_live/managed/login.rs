@@ -56,20 +56,7 @@ fn proof() -> (String, String) {
 }
 #[cfg(windows)]
 fn open(url: &str) -> Result<(), String> {
-    let verb: Vec<u16> = "open\0".encode_utf16().collect();
-    let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
-    // The caller builds this fixed Streamlabs HTTPS URL; no shell or caller-supplied target.
-    let result = unsafe {
-        windows_sys::Win32::UI::Shell::ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        )
-    };
-    if result as isize > 32 {
+    if crate::shell_open(std::ffi::OsStr::new(url)) {
         Ok(())
     } else {
         Err("Could not open the default browser. Use a Streamlabs token instead.".into())
@@ -119,11 +106,24 @@ impl Service {
             ("code_flow", "true"),
         ]);
         open(url.as_str())?;
-        {
+        self.await_callback(listener, port, verifier).await;
+        Ok(())
+    }
+    /// Waits for the browser to come back with a code. Giving up leaves the account as it was,
+    /// with the reason TikTok is off if there is one.
+    pub(super) async fn await_callback(
+        self: &Arc<Self>,
+        listener: tokio::net::TcpListener,
+        port: u16,
+        verifier: String,
+    ) {
+        let (before, reason) = {
             let mut i = self.inner.lock().await;
-            i.phase = "connecting";
-            i.error = None;
-        }
+            (
+                std::mem::replace(&mut i.phase, "connecting"),
+                i.error.take(),
+            )
+        };
         let service = self.clone();
         tokio::spawn(async move {
             let result=tokio::time::timeout(Duration::from_secs(180),async {
@@ -164,17 +164,17 @@ impl Service {
                 }
             }).await;
             let mut i = service.inner.lock().await;
+            let connected = matches!(&result, Ok(Ok(())));
             match &result {
                 Ok(Ok(())) => {}
-                Ok(Err(reason)) if reason == LOGIN_CANCELLED => i.error = None,
+                Ok(Err(end)) if end == LOGIN_CANCELLED => i.error = reason,
                 _ => i.error = Some("Streamlabs connection timed out. Connect again.".into()),
             }
             if i.phase == "connecting" {
-                i.phase = "ready";
+                i.phase = if connected { "ready" } else { before };
             }
             service.login.store(0, Ordering::SeqCst);
         });
-        Ok(())
     }
 }
 // unit: login callback checks and PKCE with no TikTok account.

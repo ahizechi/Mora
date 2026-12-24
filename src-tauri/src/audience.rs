@@ -8,6 +8,7 @@ mod identity;
 mod input;
 mod kick;
 mod obs_dock;
+mod obs_stream;
 mod parts;
 pub(crate) mod settings;
 mod tiktok;
@@ -20,7 +21,7 @@ use identity::{Art, Badge, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -181,18 +182,31 @@ pub struct ChatSummary {
     pub tiktok_last_issue: Option<String>,
     #[serde(default)]
     pub tiktok_attempts: u64,
+    /// Viewers per platform while it streamed live; None where no count was read.
+    #[serde(default)]
+    pub viewers: [Option<ViewerSummary>; 4],
+}
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ViewerSummary {
+    pub average: u64,
+    pub highest: u64,
 }
 #[derive(Default)]
 struct ChatAccumulator {
     active: bool,
     last_seq: Option<u64>,
     summary: ChatSummary,
+    /// Per platform: the sum of the counts sampled and how many samples, for the average.
+    viewer_total: [u128; 4],
+    viewer_samples: [u64; 4],
 }
 impl ChatAccumulator {
     fn begin(&mut self, providers: &[Provider; 4], remembered: &[Option<String>; 4]) {
         self.active = true;
         self.last_seq = None;
         self.summary = ChatSummary::default();
+        self.viewer_total = [0; 4];
+        self.viewer_samples = [0; 4];
         for (slot, provider) in providers.iter().enumerate() {
             self.summary.connected[slot] = provider.state == "connected";
             self.summary.configured[slot] =
@@ -247,14 +261,42 @@ impl ChatAccumulator {
                 );
             }
             "raid" => apply(&mut c.raids, 1),
+            // A Bits badge's count is its tier, not Bits cheered.
             "bits" => apply(
                 &mut c.bits,
-                entry.event.as_ref().and_then(|e| e.count).unwrap_or(0),
+                entry
+                    .event
+                    .as_ref()
+                    .filter(|e| e.code == "bits")
+                    .and_then(|e| e.count)
+                    .unwrap_or(0),
             ),
             "superchat" => apply(&mut c.super_chats, 1),
             "sticker" => apply(&mut c.super_stickers, 1),
             "member" => apply(&mut c.memberships, 1),
             _ => {}
+        }
+    }
+    /// One sample per tick of each streamed platform that reads live with a count, so the
+    /// average weighs time evenly however often a platform reports.
+    fn viewers(&mut self, viewers: &[Viewers; 4], outputs: &[&str]) {
+        if !self.active {
+            return;
+        }
+        for (slot, source) in SOURCES.iter().enumerate() {
+            let (Some(true), Some(count)) = (viewers[slot].live, viewers[slot].count) else {
+                continue;
+            };
+            if !outputs.contains(source) {
+                continue;
+            }
+            self.viewer_total[slot] += u128::from(count);
+            self.viewer_samples[slot] += 1;
+            let stats = self.summary.viewers[slot].get_or_insert_with(ViewerSummary::default);
+            stats.highest = stats.highest.max(count);
+            stats.average = (self.viewer_total[slot] / u128::from(self.viewer_samples[slot]))
+                .try_into()
+                .unwrap_or(u64::MAX);
         }
     }
     fn end(&mut self) -> ChatSummary {
@@ -267,6 +309,8 @@ impl ChatAccumulator {
 #[derive(Debug, Clone, Copy)]
 enum ReaderFailure {
     Transient(&'static str),
+    /// A page Mora could not read. It may be a passing hiccup, so it is tried a few times.
+    Unreadable(&'static str),
     Terminal(&'static str),
     Ended,
     KeyRejected,
@@ -274,6 +318,9 @@ enum ReaderFailure {
     Quota,
     RateLimit,
 }
+// Shown only until a chat first connects, while Mora keeps trying.
+const TWITCH_UNREACHABLE: &str = "Mora cannot reach Twitch chat and keeps trying.";
+const YOUTUBE_UNREACHABLE: &str = "Mora cannot reach YouTube chat and keeps trying.";
 const YOUTUBE_KEY_REJECTED: &str =
     "YouTube rejected the API key. Paste a valid YouTube Data API key.";
 impl From<&'static str> for ReaderFailure {
@@ -284,7 +331,7 @@ impl From<&'static str> for ReaderFailure {
 impl ReaderFailure {
     fn message(self) -> &'static str {
         match self {
-            Self::Transient(s) | Self::Terminal(s) => s,
+            Self::Transient(s) | Self::Unreadable(s) | Self::Terminal(s) => s,
             Self::Ended => "This YouTube broadcast has ended.",
             Self::KeyRejected => YOUTUBE_KEY_REJECTED,
             Self::Reconnect => "Twitch is refreshing the chat connection.",
@@ -293,12 +340,30 @@ impl ReaderFailure {
         }
     }
 }
+/// How long a chat reader waits before connecting again: 2 s, doubling to a minute, plus up to a
+/// second so that the readers do not all return together. An interrupted chat keeps trying, so
+/// one that lost the network comes back with it.
+fn retry_wait(failures: u32) -> Duration {
+    let jitter = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_millis();
+    Duration::from_millis((2_000u64 << failures.min(5)).min(60_000) + u64::from(jitter))
+}
+/// A connection that lasted this long worked, so the next interruption starts from a short wait.
+const SETTLED: Duration = Duration::from_secs(120);
+/// A chat that connected once exists and let Mora in, so a later refusal is a passing one: it is
+/// tried again after this long.
+const SLOW_RETRY: Duration = Duration::from_secs(120);
+/// How long an ended YouTube channel is left before Mora, still on air, looks for a new video.
+const ENDED_RECHECK: Duration = Duration::from_secs(120);
+
 async fn run_reader<F, R>(feed: &Mutex<Feed>, slot: usize, mut read: F) -> Result<(), &'static str>
 where
     F: FnMut() -> R,
     R: std::future::Future<Output = Result<(), ReaderFailure>>,
 {
-    let mut failures = 0u32;
+    let (mut failures, mut unreadable, mut accepted) = (0u32, 0u32, false);
     let (mut broadcast_starts, follow_channel) = {
         let feed = feed.lock().await;
         (
@@ -318,12 +383,20 @@ where
             if !follow_channel {
                 return Ok(());
             }
-            if broadcast_starts
-                .wait_for(|next| *next != generation)
+            // A new broadcast reads the channel again; so does a new video while still on air.
+            loop {
+                let started = tokio::time::timeout(
+                    ENDED_RECHECK,
+                    broadcast_starts.wait_for(|next| *next != generation),
+                )
                 .await
-                .is_err()
-            {
-                return Ok(());
+                .map(|next| next.is_ok());
+                match started {
+                    Ok(true) => break,
+                    Ok(false) => return Ok(()),
+                    Err(_) if feed.lock().await.on_air() => break,
+                    Err(_) => {}
+                }
             }
             failures = 0;
             continue;
@@ -331,41 +404,48 @@ where
         if matches!(error, ReaderFailure::KeyRejected) {
             return Err(error.message());
         }
-        if started.elapsed() >= Duration::from_secs(120) {
-            failures = 0;
+        accepted |= feed.lock().await.snapshot.providers[slot].state == "connected";
+        if started.elapsed() >= SETTLED {
+            (failures, unreadable) = (0, 0);
+        }
+        if matches!(error, ReaderFailure::Unreadable(_)) {
+            unreadable += 1;
         }
         if matches!(
             error,
             ReaderFailure::Terminal(_) | ReaderFailure::Quota | ReaderFailure::RateLimit
-        ) || failures >= 3
+        ) || unreadable > 3
         {
             let limit = match error {
                 ReaderFailure::Quota => Some("daily"),
                 ReaderFailure::RateLimit => Some("requests"),
                 _ => None,
             };
-            let mut feed = feed.lock().await;
-            feed.set_status(
-                slot,
-                if limit.is_some() { "paused" } else { "error" },
-                error.message(),
-            );
-            feed.snapshot.providers[slot].limit = limit;
-            return Ok(());
+            {
+                let mut feed = feed.lock().await;
+                feed.set_status(
+                    slot,
+                    if limit.is_some() { "paused" } else { "error" },
+                    error.message(),
+                );
+                feed.snapshot.providers[slot].limit = limit;
+            }
+            // The reason stays up while a chat that worked waits for its next try.
+            if !accepted || matches!(error, ReaderFailure::Quota) {
+                return Ok(());
+            }
+            tokio::time::sleep(SLOW_RETRY).await;
+            continue;
         }
-        status(
-            feed,
-            slot,
-            "connecting",
-            "Chat connection interrupted · reconnecting…",
-        )
-        .await;
-        if !matches!(error, ReaderFailure::Reconnect) {
-            let jitter = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_millis() as u64;
-            tokio::time::sleep(Duration::from_millis((2_000 << failures) + jitter)).await;
+        let message = if accepted {
+            "Chat connection interrupted · reconnecting…"
+        } else {
+            error.message()
+        };
+        status(feed, slot, "connecting", message).await;
+        // Twitch asks for a new connection during maintenance; the first follows at once.
+        if !matches!(error, ReaderFailure::Reconnect) || failures > 0 {
+            tokio::time::sleep(retry_wait(failures)).await;
         }
         failures += 1;
     }
@@ -397,8 +477,64 @@ impl YoutubePoll {
         Duration::from_millis(provider_ms.max(5_000 << self.idle))
     }
 }
+/// The broadcast as the viewers dock shows it: when Mora went on air, and which platforms'
+/// outputs are retrying while it is on air.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Air {
+    pub since: Option<std::time::Instant>,
+    pub dropped: [bool; 4],
+}
+/// A platform's live audience, as Mora last read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Viewers {
+    /// People watching now; None until the platform reports a count.
+    pub count: Option<u64>,
+    /// Whether the channel is live; None until known.
+    pub live: Option<bool>,
+    /// When Mora last read this, so an old count is never shown as current.
+    #[serde(skip)]
+    read_at: Option<std::time::Instant>,
+    /// Reads are failing and nothing recent is left to show.
+    #[serde(skip)]
+    failed: bool,
+    /// When a live room was joined whose count has not arrived yet.
+    #[serde(skip)]
+    waiting_since: Option<std::time::Instant>,
+}
+/// How long a joined room may take to report its first count before none is expected.
+const FIRST_COUNT: Duration = Duration::from_secs(60);
+/// How long a count is shown after its last successful read: three minutes covers a
+/// reconnection or a missed read or two.
+const VIEWERS_FRESH: Duration = Duration::from_secs(180);
+impl Viewers {
+    /// The count as shown now: one that stopped updating is no longer known.
+    fn current(self) -> Self {
+        if self.read_at.is_some_and(|at| at.elapsed() > VIEWERS_FRESH) {
+            return Self {
+                failed: true,
+                ..Self::default()
+            };
+        }
+        self
+    }
+    /// The platform gave no count (the streamer hides it, or reads fail), so none is coming.
+    fn uncounted(self) -> bool {
+        self.count.is_none()
+            && self.live != Some(false)
+            && (self.failed
+                || self.read_at.is_some()
+                || self
+                    .waiting_since
+                    .is_some_and(|at| at.elapsed() > FIRST_COUNT))
+    }
+}
+
 struct Feed {
     snapshot: Snapshot,
+    viewers: [Viewers; 4],
+    /// The keyless or keyed YouTube reader's current video, for its viewer count.
+    youtube_video: Option<String>,
+    air: Air,
     broadcast_starts: tokio::sync::watch::Sender<u64>,
     youtube_follow_channel: bool,
     kick_art: Vec<Art>,
@@ -431,6 +567,30 @@ impl Feed {
         provider.limit = None;
         provider.retry_at = None;
         self.summary.connection(slot, state);
+        if !matches!(state, "connected" | "connecting") {
+            // A count belongs to the session that read it; a reconnection keeps it a while.
+            self.viewers[slot] = Viewers::default();
+        }
+    }
+    fn set_viewers(&mut self, slot: usize, live: bool, count: Option<u64>) {
+        self.viewers[slot] = Viewers {
+            count: count.filter(|_| live),
+            live: Some(live),
+            read_at: Some(std::time::Instant::now()),
+            failed: false,
+            waiting_since: None,
+        };
+    }
+    /// A read that failed keeps the last count until it is too old to show.
+    fn viewers_failed(&mut self, slot: usize) {
+        self.viewers[slot].failed = true;
+    }
+    /// Whether an output is streaming.
+    fn on_air(&self) -> bool {
+        self.air.since.is_some()
+    }
+    fn shown_viewers(&self) -> [Viewers; 4] {
+        self.viewers.map(Viewers::current)
     }
 
     fn begin_badge_refresh(&mut self, sign_in_generation: u64) {
@@ -718,7 +878,6 @@ pub struct Service {
     channels: Arc<std::sync::Mutex<channels::Channels>>,
     settings_store: std::sync::Mutex<settings::Store>,
     settings_mutation: Mutex<()>,
-    youtube_no_key: std::sync::atomic::AtomicBool,
     broadcasting: Arc<std::sync::atomic::AtomicBool>,
     broadcast_starts: tokio::sync::watch::Sender<u64>,
     /// Keeps the Chat on stream link stable across restarts, like the dock's.
@@ -726,6 +885,15 @@ pub struct Service {
     /// Ports Chat on stream tries in order (tests use their own so they cannot collide).
     overlay_ports: Vec<u16>,
 }
+const OVERLAY_ACCOUNT: &str = "audience-overlay-token-v1";
+/// Chat's Windows Credential Manager accounts.
+pub(crate) const ACCOUNTS: [&str; 5] = [
+    dock::TOKEN_ACCOUNT,
+    OVERLAY_ACCOUNT,
+    tiktok_key::ACCOUNT,
+    tiktok_key::YOUTUBE_ACCOUNT,
+    twitch_auth::CREDENTIAL,
+];
 /// Fixed loopback ports for Chat on stream, so an OBS Browser source survives restarts.
 fn overlay_ports() -> [u16; 3] {
     let base = crate::flavour::config().chat_port + 3;
@@ -733,7 +901,7 @@ fn overlay_ports() -> [u16; 3] {
 }
 #[cfg(not(test))]
 fn default_overlay_store() -> Arc<dyn dock::TokenStore> {
-    Arc::new(dock::CredentialStore("audience-overlay-token-v1"))
+    Arc::new(dock::CredentialStore(OVERLAY_ACCOUNT))
 }
 #[cfg(test)]
 fn default_overlay_store() -> Arc<dyn dock::TokenStore> {
@@ -820,12 +988,50 @@ fn observe_obs(memory: &std::path::Path) -> (Result<bool, String>, Option<std::p
         }
     }
 }
+pub use obs_stream::{Status as ObsStreamStatus, Target as ObsStreamTarget};
+
+/// Whether the streamer's OBS profile already sends to Mora.
+pub async fn obs_stream_status(
+    appdata: std::path::PathBuf,
+    memory: std::path::PathBuf,
+    target: ObsStreamTarget,
+) -> Result<ObsStreamStatus, String> {
+    tokio::task::spawn_blocking(move || {
+        let (_, obs) = observe_obs(&memory);
+        obs_stream::status(&appdata, obs.as_deref(), &target)
+    })
+    .await
+    .map_err(|_| "Could not read OBS settings.")?
+}
+
+/// Points the streamer's OBS profile at Mora while OBS is closed.
+pub async fn obs_stream_set_up(
+    appdata: std::path::PathBuf,
+    memory: std::path::PathBuf,
+    target: ObsStreamTarget,
+) -> Result<&'static str, String> {
+    tokio::task::spawn_blocking(move || {
+        obs_stream::set_up(&appdata, &target, || observe_obs(&memory)).map(add_result)
+    })
+    .await
+    .map_err(|_| "Could not update OBS settings.")?
+}
+
+fn add_result(result: obs_dock::AddResult) -> &'static str {
+    match result {
+        obs_dock::AddResult::Added => "added",
+        obs_dock::AddResult::AlreadyAdded => "already",
+        obs_dock::AddResult::ObsOpen => "obs_open",
+    }
+}
+
 /// The saved chat look; `None` until chosen, so the panel imports its old browser values once.
 #[derive(Serialize)]
 pub struct Look {
     pub name_style: Option<String>,
     pub bubble_look: Option<String>,
     pub dock_look: Option<String>,
+    pub viewers_show: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Connect {
@@ -880,6 +1086,9 @@ impl Service {
                 skipped_events: [0; 4],
                 unknown_events: [0; 4],
                 tiktok_last_issue: None,
+                viewers: Default::default(),
+                youtube_video: None,
+                air: Air::default(),
                 gift_batches: VecDeque::new(),
                 stream_outputs: Vec::new(),
                 settings: settings::ChatSettings::default(),
@@ -909,7 +1118,6 @@ impl Service {
             channels: Arc::new(std::sync::Mutex::new(channels::Channels::default())),
             settings_store: std::sync::Mutex::new(settings::Store::new()),
             settings_mutation: Mutex::new(()),
-            youtube_no_key: std::sync::atomic::AtomicBool::new(false),
             broadcasting: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             broadcast_starts,
             overlay_store: default_overlay_store(),
@@ -933,10 +1141,6 @@ impl Service {
             let settings = store.load(path);
             (settings, store.load_error())
         };
-        self.youtube_no_key.store(
-            settings.youtube_no_key,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let dock_look = settings.dock_look.clone().unwrap_or_else(|| "dark".into());
         {
             let mut feed = self.feed.lock().await;
@@ -954,6 +1158,33 @@ impl Service {
         // Validated on load, so this cannot fail; the dock keeps dark if it somehow did.
         let _ = self.dock.set_look(&dock_look).await;
     }
+    /// Chat settings and channel names for a settings backup. Neither holds a key.
+    pub async fn backup(&self) -> (settings::ChatSettings, BTreeMap<String, String>) {
+        let settings = self.feed.lock().await.settings.clone();
+        let channels = SOURCES
+            .iter()
+            .zip(self.remembered())
+            .filter_map(|(source, channel)| Some((source.to_string(), channel?)))
+            .collect();
+        (settings, channels)
+    }
+    /// Saves a backup's chat settings and channels; Mora restarts next and connects them.
+    pub async fn restore_backup(
+        &self,
+        mut settings: settings::ChatSettings,
+        channels: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        self.save_owned(|current| {
+            // The port belongs to this PC's OBS source.
+            settings.on_stream_port = current.on_stream_port;
+            *current = settings;
+        })
+        .await?;
+        for (slot, source) in SOURCES.iter().enumerate() {
+            self.remember(slot, channels.get(*source).cloned())?;
+        }
+        Ok(())
+    }
     /// The saved chat look, `None` where nothing has been chosen yet.
     pub async fn look(&self) -> Look {
         let feed = self.feed.lock().await;
@@ -961,6 +1192,7 @@ impl Service {
             name_style: feed.settings.name_style.clone(),
             bubble_look: feed.settings.bubble_look.clone(),
             dock_look: feed.settings.dock_look.clone(),
+            viewers_show: feed.settings.viewers_show.clone(),
         }
     }
     /// Change and save chat settings that only their own commands own (the look and the
@@ -995,17 +1227,16 @@ impl Service {
     pub async fn set_settings(&self, settings: settings::ChatSettings) -> Result<(), String> {
         let edit = self.settings_mutation.lock().await;
         let mut settings = settings;
-        settings.youtube_no_key = self
-            .youtube_no_key
-            .load(std::sync::atomic::Ordering::Relaxed);
         // Only their own commands change these; a settings edit from an older copy keeps them.
         {
             let feed = self.feed.lock().await;
+            settings.youtube_no_key = feed.settings.youtube_no_key;
             settings.on_stream_enabled = feed.settings.on_stream_enabled;
             settings.on_stream_port = feed.settings.on_stream_port;
             settings.name_style = feed.settings.name_style.clone();
             settings.bubble_look = feed.settings.bubble_look.clone();
             settings.dock_look = feed.settings.dock_look.clone();
+            settings.viewers_show = feed.settings.viewers_show.clone();
             settings.disabled_sources = feed.settings.disabled_sources.clone();
         }
         let settings = settings.validate().map_err(str::to_owned)?;
@@ -1013,10 +1244,6 @@ impl Service {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .save(&settings)?;
-        self.youtube_no_key.store(
-            settings.youtube_no_key,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let reload = {
             let mut feed = self.feed.lock().await;
             let changed = feed.settings.emote_providers != settings.emote_providers;
@@ -1040,22 +1267,6 @@ impl Service {
         }
         Ok(())
     }
-    async fn save_youtube_mode(&self, no_key: bool) -> Result<(), String> {
-        let _edit = self.settings_mutation.lock().await;
-        let mut settings = self.feed.lock().await.settings.clone();
-        if settings.youtube_no_key == no_key {
-            return Ok(());
-        }
-        settings.youtube_no_key = no_key;
-        self.settings_store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .save(&settings)?;
-        self.feed.lock().await.settings = settings;
-        self.youtube_no_key
-            .store(no_key, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
-    }
     pub async fn emote_image(&self, key: &str) -> Option<String> {
         let (mime, bytes) = image_for(&self.feed, key).await?;
         use base64::Engine;
@@ -1076,14 +1287,14 @@ impl Service {
             .unwrap_or_else(|e| e.into_inner())
             .set(slot, value)
     }
+    async fn youtube_no_key(&self) -> bool {
+        self.feed.lock().await.settings.youtube_no_key
+    }
     /// Keyless inputs; encrypted credentials are loaded separately off-thread.
-    fn resumable(&self) -> Vec<Connect> {
+    async fn resumable(&self) -> Vec<Connect> {
         let saved = self.remembered();
         let mut slots = vec![0, 3];
-        if self
-            .youtube_no_key
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if self.youtube_no_key().await {
             slots.push(1);
         }
         slots
@@ -1104,7 +1315,7 @@ impl Service {
             .collect()
     }
     async fn resume_inputs(&self) -> Vec<Connect> {
-        let mut inputs = self.resumable();
+        let mut inputs = self.resumable().await;
         let saved = self.remembered();
         let disabled = self.feed.lock().await.settings.disabled_sources.clone();
         inputs.retain(|input| disabled.get(&input.source) != Some(&true));
@@ -1144,11 +1355,7 @@ impl Service {
                 }
             }
         }
-        if saved[1].is_some()
-            && !self
-                .youtube_no_key
-                .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if saved[1].is_some() && !self.youtube_no_key().await {
             let keys = self.youtube_key.clone();
             let loaded = tokio::task::spawn_blocking(move || keys.load())
                 .await
@@ -1224,8 +1431,24 @@ impl Service {
         self.dock.set_look(look).await?;
         self.save_owned(|s| s.dock_look = Some(look.into())).await
     }
+    pub async fn viewers_show(&self, show: &str) -> Result<(), String> {
+        if !["both", "total", "platforms"].contains(&show) {
+            return Err("Choose what the viewers dock shows.".into());
+        }
+        self.save_owned(|s| s.viewers_show = Some(show.into()))
+            .await
+    }
     pub fn set_dock_delay_ms(&self, value: i64) {
         self.dock.set_delay_ms(value);
+    }
+    /// The chat or viewers dock's link and its OBS entry.
+    async fn dock_entry(&self, viewers: bool) -> Result<(String, obs_dock::Entry), String> {
+        let info = self.dock.info().await?;
+        Ok(if viewers {
+            (info.viewers_link, obs_dock::VIEWERS)
+        } else {
+            (info.link, obs_dock::CHAT)
+        })
     }
     /// Whether OBS's settings hold this dock with the current link. Reads OBS's settings only;
     /// it may record the running OBS's path in `memory`.
@@ -1233,12 +1456,13 @@ impl Service {
         &self,
         appdata: std::path::PathBuf,
         memory: std::path::PathBuf,
+        viewers: bool,
     ) -> Result<&'static str, String> {
-        let url = self.dock.info().await?.link;
+        let (url, entry) = self.dock_entry(viewers).await?;
         tokio::task::spawn_blocking(move || {
             let (_, obs_exe) = observe_obs(&memory);
             let root = obs_dock::settings_root(&appdata, obs_exe.as_deref());
-            Ok(match obs_dock::presence(&root, &url)? {
+            Ok(match obs_dock::presence(&root, &url, entry)? {
                 obs_dock::Presence::Current => "current",
                 obs_dock::Presence::Outdated => "outdated",
                 obs_dock::Presence::Missing => "missing",
@@ -1253,16 +1477,12 @@ impl Service {
         &self,
         appdata: std::path::PathBuf,
         memory: std::path::PathBuf,
+        viewers: bool,
     ) -> Result<&'static str, String> {
-        let url = self.dock.info().await?.link;
+        let (url, entry) = self.dock_entry(viewers).await?;
         tokio::task::spawn_blocking(move || {
-            let result =
-                obs_dock::add_to_observed_install(&appdata, &url, || observe_obs(&memory))?;
-            Ok(match result {
-                obs_dock::AddResult::Added => "added",
-                obs_dock::AddResult::AlreadyAdded => "already",
-                obs_dock::AddResult::ObsOpen => "obs_open",
-            })
+            obs_dock::add_to_observed_install(&appdata, &url, entry, || observe_obs(&memory))
+                .map(add_result)
         })
         .await
         .map_err(|_| "Could not update OBS settings.")?
@@ -1324,11 +1544,12 @@ impl Service {
                     tokio::select! {
                         result = run_reader(&feed, 0, || twitch_at(&feed, &input.channel, "wss://irc-ws.chat.twitch.tv:443")) => result,
                         _ = refresh_twitch_loop(&feed, &input.channel, &auth) => unreachable!(),
+                        _ = twitch_viewers_loop(&feed, &input.channel) => unreachable!(),
                     }
                 },
                 1 => {
                     let handle_schedule = Mutex::new(HandleSchedule::new());
-                    run_reader(&feed, 1, || async {
+                    let read = run_reader(&feed, 1, || async {
                         if input.mode == "no_key" {
                             youtube_web::run(&feed, &input).await
                         } else {
@@ -1341,14 +1562,27 @@ impl Service {
                             )
                             .await
                         }
-                    })
-                    .await
+                    });
+                    tokio::select! {
+                        result = read => result,
+                        _ = youtube_web::viewers_loop(&feed) => unreachable!(),
+                    }
                 }
                 2 => tiktok::run(&feed, &input, &broadcasting).await,
-                _ => kick::run(&feed, &input.channel.to_ascii_lowercase()).await,
+                _ => {
+                    let channel = input.channel.to_ascii_lowercase();
+                    tokio::select! {
+                        result = kick::run(&feed, &channel) => result,
+                        _ = kick::viewers_loop(&feed, &channel) => unreachable!(),
+                    }
+                }
             }
         })
         .await
+    }
+    /// The output states arrive every health tick; Mora's chat readers never change them.
+    pub async fn set_air(&self, air: Air) {
+        self.feed.lock().await.air = air;
     }
     pub fn set_broadcasting(&self, value: bool) {
         let previous = self
@@ -1366,6 +1600,11 @@ impl Service {
         if providers[2].state != "connected" {
             feed.summary.summary.tiktok_last_issue = feed.tiktok_last_issue.map(str::to_owned);
         }
+    }
+    pub async fn sample_summary_viewers(&self) {
+        let feed = &mut *self.feed.lock().await;
+        let viewers = feed.shown_viewers();
+        feed.summary.viewers(&viewers, &feed.stream_outputs);
     }
     pub async fn end_summary(&self) -> ChatSummary {
         self.feed.lock().await.summary.end()
@@ -1534,10 +1773,6 @@ impl Service {
             }
             return Err(error);
         }
-        if slot == 1 {
-            self.youtube_no_key
-                .store(input.mode == "no_key", std::sync::atomic::Ordering::Relaxed);
-        }
         if let Some(task) = control.tasks[slot].take() {
             task.abort();
             let _ = task.await;
@@ -1571,6 +1806,10 @@ impl Service {
                 feed.youtube_follow_channel = input.video.is_empty();
             }
             feed.snapshot.providers[slot] = Provider::idle(SOURCES[slot]);
+            feed.viewers[slot] = Viewers::default();
+            if slot == 1 {
+                feed.youtube_video = None;
+            }
             let provider = &mut feed.snapshot.providers[slot];
             // Canonical video links keep keyless video IDs distinct from bare handles.
             provider.channel = Some(channel);
@@ -1607,10 +1846,7 @@ impl Service {
         let channel = self.remembered()[slot]
             .clone()
             .ok_or("Add a chat in Mora under Chat.")?;
-        let no_key = slot == 1
-            && self
-                .youtube_no_key
-                .load(std::sync::atomic::Ordering::Relaxed);
+        let no_key = slot == 1 && self.youtube_no_key().await;
         let video = slot == 1 && !no_key && channel.len() == 11 && !channel.starts_with('@');
         Ok(Connect {
             source: source.into(),
@@ -1678,7 +1914,10 @@ impl Service {
         }
         control.keys[slot] = None;
         if slot == 1 {
-            if let Err(error) = self.save_youtube_mode(false).await {
+            if let Err(error) = self
+                .save_owned(|settings| settings.youtube_no_key = false)
+                .await
+            {
                 tracing::warn!(%error,"could not persist YouTube chat mode on removal");
             }
         }
@@ -1689,6 +1928,10 @@ impl Service {
             feed.tiktok_last_issue = None;
         }
         feed.snapshot.providers[slot] = Provider::idle(SOURCES[slot]);
+        feed.viewers[slot] = Viewers::default();
+        if slot == 1 {
+            feed.youtube_video = None;
+        }
         feed.summary.connection(slot, "disconnected");
         saved.map_err(str::to_owned)
     }
@@ -1885,6 +2128,9 @@ async fn status(feed: &Mutex<Feed>, slot: usize, state: &'static str, message: i
     feed.lock().await.set_status(slot, state, message);
 }
 
+/// An emote provider that could not be reached is asked again after 1, 2, 4, 8 and 16 minutes.
+const EMOTE_RETRY: Duration = Duration::from_secs(60);
+const EMOTE_ATTEMPTS: u32 = 6;
 async fn start_emote_load(feed: Arc<Mutex<Feed>>, source: &'static str, id: String) {
     let Ok(slot) = index(source) else { return };
     if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -1894,25 +2140,46 @@ async fn start_emote_load(feed: Arc<Mutex<Feed>>, source: &'static str, id: Stri
         let mut feed = feed.lock().await;
         feed.emote_generation[slot] = feed.emote_generation[slot].wrapping_add(1);
         feed.emote_ids[slot] = Some(id.clone());
-        feed.emotes.clear_providers(source);
-        feed.refresh_parts(source);
+        feed.emotes.forget_status(source);
         (
             feed.emote_generation[slot],
             feed.settings.emote_providers.clone(),
         )
     };
+    // The emotes already loaded stay until their replacements arrive, and a provider that could
+    // not be reached is asked again while this chat is still the one being read.
     tokio::spawn(async move {
-        let (emotes, status) = emotes::load(source, &id, &enabled).await;
-        let mut feed = feed.lock().await;
-        if feed.emote_generation[slot] == generation {
-            feed.emotes.add_all(
-                emotes,
-                status
-                    .into_iter()
-                    .map(|(provider, status)| (format!("{source}.{provider}"), status))
-                    .collect(),
-            );
+        let mut wanted = enabled;
+        for attempt in 0..EMOTE_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(EMOTE_RETRY * (1 << (attempt - 1))).await;
+                if feed.lock().await.emote_generation[slot] != generation {
+                    return;
+                }
+            }
+            let (emotes, mut status) = emotes::load(source, &id, &wanted).await;
+            if attempt > 0 {
+                // Only the providers asked again; the others keep what they reported.
+                status.retain(|provider, _| wanted.get(provider) == Some(&true));
+            }
+            let missing = emotes::unreachable(&status);
+            let mut feed = feed.lock().await;
+            if feed.emote_generation[slot] != generation {
+                return;
+            }
+            feed.emotes.replace_providers(source, emotes, status);
             feed.refresh_parts(source);
+            if missing.is_empty() {
+                return;
+            }
+            wanted = emotes::PROVIDERS
+                .map(|provider| {
+                    (
+                        provider.to_owned(),
+                        missing.iter().any(|name| name == provider),
+                    )
+                })
+                .into();
         }
     });
 }
@@ -1932,12 +2199,31 @@ fn irc_command(line: &str) -> &str {
     rest
 }
 fn irc_unescape(value: &str) -> String {
-    value
-        .replace("\\s", " ")
-        .replace("\\:", ";")
-        .replace("\\r", "")
-        .replace("\\n", "")
-        .replace("\\\\", "\\")
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => out.push(' '),
+            Some(':') => out.push(';'),
+            // Line breaks inside a tag have no place in one chat line.
+            Some('r' | 'n') | None => {}
+            Some(other) => out.push(other),
+        }
+    }
+    out
+}
+/// The name Twitch shows; an account that never set one is shown by its login.
+fn twitch_name(display: &str, login: &str) -> String {
+    let name = irc_unescape(display);
+    if name.trim().is_empty() {
+        login.to_owned()
+    } else {
+        name
+    }
 }
 fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
     let (tags, rest) = if let Some(tagged) = line.strip_prefix('@') {
@@ -1980,7 +2266,7 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
                 "twitch",
                 id,
                 tag("user-id"),
-                &irc_unescape(tag("display-name")),
+                &twitch_name(tag("display-name"), login),
                 message,
                 (
                     identity::colour(tag("color")),
@@ -2025,8 +2311,12 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
                 "submysterygift" => ("gift", "submysterygift"),
                 "raid" => ("raid", "raid"),
                 "announcement" => ("announce", "announcement"),
+                "viewermilestone" if tag("msg-param-category") == "watch-streak" => {
+                    ("announce", "watchstreak")
+                }
                 "viewermilestone" => ("announce", "viewermilestone"),
-                "giftpaidupgrade" | "primepaidupgrade" => ("sub", "upgrade"),
+                "giftpaidupgrade" => ("sub", "giftupgrade"),
+                "primepaidupgrade" => ("sub", "primeupgrade"),
                 "bitsbadgetier" => ("bits", "bitsbadgetier"),
                 _ => {
                     feed.skip_malformed(0);
@@ -2041,9 +2331,9 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
             }
             let id = tag("id");
             let author = if message_id == "raid" {
-                tag("msg-param-displayName")
+                twitch_name(tag("msg-param-displayName"), tag("msg-param-login"))
             } else {
-                tag("display-name")
+                twitch_name(tag("display-name"), tag("login"))
             };
             let text = if body.is_empty() {
                 irc_unescape(tag("system-msg"))
@@ -2054,7 +2344,7 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
                 "twitch",
                 id,
                 tag("user-id"),
-                &irc_unescape(author),
+                &author,
                 &text,
                 (
                     identity::colour(tag("color")),
@@ -2067,17 +2357,21 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
                 }
                 entry.kind = kind;
                 let mut event = ChatEvent::new(kind, code);
-                if message_id == "viewermilestone" {
+                if code == "viewermilestone" {
                     event.amount = Some(clean(&irc_unescape(tag("msg-param-value")), 40));
                 }
                 event.months = tag("msg-param-cumulative-months")
                     .parse()
                     .ok()
                     .or_else(|| tag("msg-param-gift-months").parse().ok());
-                event.count = tag("msg-param-mass-gift-count")
-                    .parse()
-                    .ok()
-                    .or_else(|| tag("msg-param-viewerCount").parse().ok());
+                // A watch streak's length and a Bits badge's tier are counts the label words.
+                let counted = match code {
+                    "watchstreak" => "msg-param-value",
+                    "bitsbadgetier" => "msg-param-threshold",
+                    "raid" => "msg-param-viewerCount",
+                    _ => "msg-param-mass-gift-count",
+                };
+                event.count = tag(counted).parse().ok();
                 event.tier = match tag("msg-param-sub-plan") {
                     "Prime" => Some("Prime".into()),
                     "1000" => Some("Tier 1".into()),
@@ -2112,7 +2406,10 @@ fn irc_line(feed: &mut Feed, line: &str, channel: &str) -> bool {
     }
     false
 }
+/// Puts the current badge art on the messages already shown. The docks redraw every row when
+/// `identity_revision` moves, so it moves only when a badge really changed.
 fn apply_twitch_art(feed: &mut Feed) {
+    let mut changed = false;
     for entry in &mut feed.snapshot.messages {
         if entry.source != "twitch" {
             continue;
@@ -2123,11 +2420,19 @@ fn apply_twitch_art(feed: &mut Feed) {
                 .as_ref()
                 .zip(badge.version.as_ref())
                 .and_then(|(set, version)| feed.twitch_art.get(&(set.clone(), version.clone())));
-            badge.image = art.map(|art| art.image.clone());
-            badge.title = art.map(|art| art.title.clone());
+            let (image, title) = art
+                .map(|art| (art.image.clone(), art.title.clone()))
+                .unzip();
+            if badge.image != image || badge.title != title {
+                changed = true;
+                badge.image = image;
+                badge.title = title;
+            }
         }
     }
-    feed.identity_revision = feed.identity_revision.wrapping_add(1);
+    if changed {
+        feed.identity_revision = feed.identity_revision.wrapping_add(1);
+    }
 }
 async fn refresh_twitch_art(
     feed: &Arc<Mutex<Feed>>,
@@ -2200,6 +2505,96 @@ async fn refresh_twitch_loop(
     }
 }
 
+/// Twitch's own website reads a channel's live viewers without signing in, through its GraphQL
+/// endpoint and public web client ID. It is not
+/// a documented API: a failed read keeps the last count for a while. Read once a minute while
+/// the chat is connected.
+const TWITCH_WEB_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+async fn twitch_viewers_loop(feed: &Mutex<Feed>, channel: &str) {
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build();
+    let Ok(http) = http else {
+        return std::future::pending().await;
+    };
+    let login = channel.trim_start_matches('#').to_ascii_lowercase();
+    let query = serde_json::json!({
+        "query": "query($login:String!){user(login:$login){stream{viewersCount}}}",
+        "variables": {"login": login},
+    });
+    loop {
+        if feed.lock().await.snapshot.providers[0].state != "connected" {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        let read = async {
+            let mut response = http
+                .post("https://gql.twitch.tv/gql")
+                .header("Client-Id", TWITCH_WEB_CLIENT_ID)
+                .json(&query)
+                .send()
+                .await
+                .ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.ok()? {
+                if body.len() + chunk.len() > MAX_BODY {
+                    return None;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            twitch_web_viewers(&serde_json::from_slice(&body).ok()?)
+        };
+        let read = read.await;
+        {
+            let mut feed = feed.lock().await;
+            if feed.snapshot.providers[0].state == "connected" {
+                match read {
+                    Some((live, count)) => feed.set_viewers(0, live, count),
+                    None => feed.viewers_failed(0),
+                }
+            }
+        }
+        next_viewers_read(feed, 0, 60).await;
+    }
+}
+/// Waits for the next read, or until the chat drops: a reader then reads again as soon as the
+/// chat is back, not up to a minute later. Off air a count is only kept from going stale.
+async fn next_viewers_read(feed: &Mutex<Feed>, slot: usize, seconds: u64) {
+    next_read(feed, seconds, VIEWERS_FRESH.as_secs() - 20, |feed| {
+        feed.snapshot.providers[slot].state == "connected"
+    })
+    .await;
+}
+/// Waits between reads of a public page: `on_air` seconds while an output streams, `off_air`
+/// otherwise. Going on air ends a long wait early; so does `keep` turning false.
+async fn next_read(feed: &Mutex<Feed>, on_air: u64, off_air: u64, keep: impl Fn(&Feed) -> bool) {
+    let started = tokio::time::Instant::now();
+    loop {
+        {
+            let feed = feed.lock().await;
+            let wait = if feed.on_air() { on_air } else { off_air };
+            if !keep(&feed) || started.elapsed() >= Duration::from_secs(wait) {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+/// The website's answer: a live stream with its viewers, a channel off air (`stream` null), or
+/// nothing usable (an error or an unknown channel), which keeps the last count.
+fn twitch_web_viewers(value: &Value) -> Option<(bool, Option<u64>)> {
+    let user = value["data"]["user"].as_object()?;
+    match user.get("stream")? {
+        Value::Null => Some((false, None)),
+        stream => Some((true, number(&stream["viewersCount"]))),
+    }
+}
+
 async fn twitch_api(
     http: &reqwest::Client,
     url: &str,
@@ -2239,12 +2634,8 @@ async fn twitch_at(
         tokio_tungstenite::connect_async_with_config(endpoint, Some(config), false),
     )
     .await
-    .map_err(|_| ReaderFailure::Transient("Twitch timed out. Connect again."))?
-    .map_err(|_| {
-        ReaderFailure::Transient(
-            "Could not connect to Twitch. Check your connection and try again.",
-        )
-    })?;
+    .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?
+    .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?;
     twitch_session(socket, feed, channel).await
 }
 async fn twitch_session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
@@ -2272,8 +2663,8 @@ async fn twitch_session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
             socket.send(Message::Text(format!("{command}\r\n").into())),
         )
         .await
-        .map_err(|_| ReaderFailure::Transient("Twitch connection timed out."))?
-        .map_err(|_| ReaderFailure::Transient("Twitch closed the connection."))?;
+        .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?
+        .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?;
     }
     let mut joined = false;
     let mut emotes_started = false;
@@ -2284,14 +2675,10 @@ async fn twitch_session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         )
         .await
         .map_err(|_| {
-            ReaderFailure::Transient(
-                "Twitch did not respond. Check the channel name and connect again.",
-            )
+            ReaderFailure::Transient("Twitch has no answer for this channel. Check its name.")
         })?
-        .ok_or(ReaderFailure::Transient(
-            "Twitch disconnected. Connect again.",
-        ))?
-        .map_err(|_| ReaderFailure::Transient("Twitch connection failed. Connect again."))?;
+        .ok_or(ReaderFailure::Transient(TWITCH_UNREACHABLE))?
+        .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?;
         match frame {
             Message::Text(text) => {
                 for line in text.split("\r\n") {
@@ -2310,8 +2697,8 @@ async fn twitch_session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
                             socket.send(Message::Text(format!("PONG {ping}\r\n").into())),
                         )
                         .await
-                        .map_err(|_| ReaderFailure::Transient("Twitch keepalive timed out."))?
-                        .map_err(|_| ReaderFailure::Transient("Twitch disconnected."))?;
+                        .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?
+                        .map_err(|_| ReaderFailure::Transient(TWITCH_UNREACHABLE))?;
                     } else {
                         let acknowledged = irc_line(&mut *feed.lock().await, line, channel);
                         if acknowledged && !emotes_started {
@@ -2333,11 +2720,7 @@ async fn twitch_session<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
                     }
                 }
             }
-            Message::Close(_) => {
-                return Err(ReaderFailure::Transient(
-                    "Twitch disconnected. Connect again.",
-                ))
-            }
+            Message::Close(_) => return Err(ReaderFailure::Transient(TWITCH_UNREACHABLE)),
             _ => {}
         }
     }
@@ -2352,17 +2735,16 @@ async fn get_json(
     read_json(http.get(url).header("X-Goog-Api-Key", key).query(params)).await
 }
 async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, ReaderFailure> {
-    let mut response = request.send().await.map_err(|_| {
-        ReaderFailure::Transient(
-            "YouTube could not be reached. Check your connection and connect again.",
-        )
-    })?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| ReaderFailure::Transient(YOUTUBE_UNREACHABLE))?;
     let code = response.status().as_u16();
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| ReaderFailure::Transient("YouTube response was interrupted."))?
+        .map_err(|_| ReaderFailure::Transient(YOUTUBE_UNREACHABLE))?
     {
         if body.len() + chunk.len() > MAX_BODY {
             return Err(ReaderFailure::Terminal(
@@ -2424,9 +2806,7 @@ async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, ReaderFail
         401 | 403 => Err(ReaderFailure::Terminal(
             "YouTube refused access. Check the API key and enabled API, then connect again.",
         )),
-        500..=599 => Err(ReaderFailure::Transient(
-            "YouTube is temporarily unavailable. Connect again later.",
-        )),
+        500..=599 => Err(ReaderFailure::Transient(YOUTUBE_UNREACHABLE)),
         _ => Err(ReaderFailure::Terminal(
             "YouTube could not load this public stream. Check the video link.",
         )),
@@ -2649,6 +3029,7 @@ where
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     };
+    feed.lock().await.youtube_video = Some(video_id.clone());
     let video = get(
         "videos",
         vec![
@@ -2892,6 +3273,22 @@ async fn web_emote(
 // unit: chat providers and storage faked at the audience seams; Mora's backend runs only inside its Tauri window.
 #[cfg(test)]
 mod tests {
+    /// unit: the live read goes to Twitch's website; this pins how its answer is read.
+    #[test]
+    fn twitch_website_answer_gives_the_count_off_air_or_nothing() {
+        use serde_json::json;
+        let live = json!({"data":{"user":{"stream":{"viewersCount":35993}}}});
+        assert_eq!(twitch_web_viewers(&live), Some((true, Some(35993))));
+        let off = json!({"data":{"user":{"stream":null}}});
+        assert_eq!(twitch_web_viewers(&off), Some((false, None)));
+        for unusable in [
+            json!({"data":{"user":null}}),
+            json!({"errors":[{"message":"service error"}]}),
+            json!({"data":{"user":{}}}),
+        ] {
+            assert_eq!(twitch_web_viewers(&unusable), None, "{unusable}");
+        }
+    }
     #[tokio::test]
     async fn image_bursts_wait_for_capacity_instead_of_losing_visible_pictures() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3096,6 +3493,12 @@ mod tests {
             );
         }
         apply_twitch_art(&mut feed);
+        let revision = feed.identity_revision;
+        apply_twitch_art(&mut feed);
+        assert_eq!(
+            feed.identity_revision, revision,
+            "the docks redraw only when a badge changed"
+        );
         let badges = &feed.snapshot.messages[0].badges;
         assert_eq!(badges.len(), 4);
         assert!(badges
@@ -3172,6 +3575,29 @@ mod tests {
                 .count,
             Some(42)
         );
+        irc_line(&mut feed, "@id=streak;msg-id=viewermilestone;display-name=Viewer;msg-param-category=watch-streak;msg-param-value=7 :tmi.twitch.tv USERNOTICE #room :wait w.", "room");
+        let streak = feed
+            .snapshot
+            .messages
+            .back()
+            .unwrap()
+            .event
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (streak.code, streak.count, streak.amount),
+            ("watchstreak", Some(7), None)
+        );
+        irc_line(&mut feed, "@id=badge;msg-id=bitsbadgetier;display-name=Viewer;msg-param-threshold=1000 :tmi.twitch.tv USERNOTICE #room", "room");
+        let badge = feed
+            .snapshot
+            .messages
+            .back()
+            .unwrap()
+            .event
+            .clone()
+            .unwrap();
+        assert_eq!((badge.code, badge.count), ("bitsbadgetier", Some(1000)));
     }
     #[tokio::test]
     async fn twitch_chat_gifs_reach_the_renderers_as_guarded_images() {
@@ -3353,6 +3779,49 @@ mod tests {
         assert!(
             !saved.contains("Viewer") && !saved.contains("during"),
             "count-only chat summary must not store viewer content"
+        );
+    }
+    #[tokio::test]
+    async fn summary_viewers_average_the_streamed_platforms_while_live() {
+        let service = Service::new();
+        service.set_stream_outputs(vec!["twitch", "kick"]).await;
+        service.feed.lock().await.set_viewers(0, true, Some(100));
+        service.sample_summary_viewers().await; // before the broadcast: not counted
+        service.begin_summary().await;
+        for (twitch, youtube, kick) in [
+            (Some(100), Some(7), None),
+            (Some(300), Some(7), None),
+            (Some(200), Some(7), Some(5)),
+        ] {
+            {
+                let mut feed = service.feed.lock().await;
+                feed.set_viewers(0, true, twitch);
+                feed.set_viewers(1, true, youtube); // not an output
+                match kick {
+                    Some(count) => feed.set_viewers(3, true, Some(count)),
+                    None => feed.set_viewers(3, false, None),
+                }
+            }
+            service.sample_summary_viewers().await;
+        }
+        let summary = service.end_summary().await;
+        let twitch = summary.viewers[0].as_ref().expect("Twitch counted");
+        assert_eq!((twitch.average, twitch.highest), (200, 300));
+        assert!(
+            summary.viewers[1].is_none(),
+            "a platform Mora did not stream to is not counted"
+        );
+        assert!(summary.viewers[2].is_none());
+        let kick = summary.viewers[3]
+            .as_ref()
+            .expect("Kick counted while live");
+        assert_eq!((kick.average, kick.highest), (5, 5));
+        let mut saved = serde_json::to_value(&summary).unwrap();
+        saved.as_object_mut().unwrap().remove("viewers");
+        let old: ChatSummary = serde_json::from_value(saved).expect("an older summary loads");
+        assert!(
+            old.viewers.iter().all(Option::is_none),
+            "summaries saved before viewers still load"
         );
     }
     #[tokio::test]
@@ -3617,7 +4086,7 @@ mod tests {
         let second = Service::new();
         second.remember_at(channel_path.clone());
         second.settings_at(settings_path.clone()).await;
-        let resumed = second.resumable();
+        let resumed = second.resumable().await;
         assert!(resumed.iter().any(|input| input.source == "youtube"
             && input.channel == "@creator"
             && input.mode == "no_key"
@@ -3800,6 +4269,153 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_interrupted_chat_keeps_trying_and_an_unreadable_page_stops_after_a_few() {
+        let service = Service::new();
+        let started = tokio::time::Instant::now();
+        let attempts = std::cell::RefCell::new(Vec::new());
+        run_reader(&service.feed, 1, || {
+            attempts.borrow_mut().push(started.elapsed().as_secs());
+            let back = attempts.borrow().len() == 12;
+            async move {
+                if back {
+                    Ok(())
+                } else {
+                    Err(ReaderFailure::Transient("The network is away."))
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let attempts = attempts.into_inner();
+        assert_eq!(attempts.len(), 12, "a long outage does not end the chat");
+        assert!(
+            attempts.windows(2).all(|w| w[1] - w[0] <= 61),
+            "{attempts:?}"
+        );
+        assert_eq!(service.snapshot().await.providers[1].state, "connecting");
+        let reads = std::cell::Cell::new(0);
+        run_reader(&service.feed, 1, || {
+            reads.set(reads.get() + 1);
+            async { Err(ReaderFailure::Unreadable("YouTube changed.")) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(reads.get(), 4);
+        assert_eq!(service.snapshot().await.providers[1].state, "error");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_that_never_connected_says_why_and_keeps_trying() {
+        let service = Service::new();
+        let feed = service.feed.clone();
+        let task = tokio::spawn(async move {
+            run_reader(&feed, 0, || async {
+                Err(ReaderFailure::Transient("Check the channel name."))
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let provider = &service.snapshot().await.providers[0];
+        assert_eq!(provider.message, "Check the channel name.");
+        assert_eq!(provider.state, "connecting");
+        assert!(!task.is_finished());
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_network_does_not_use_up_the_tries_of_an_unreadable_page() {
+        let service = Service::new();
+        let reads = std::cell::Cell::new(0);
+        run_reader(&service.feed, 1, || {
+            reads.set(reads.get() + 1);
+            let read = reads.get();
+            async move {
+                match read {
+                    1..=5 => Err(ReaderFailure::Transient("The network is away.")),
+                    6 | 7 => Err(ReaderFailure::Unreadable("YouTube changed.")),
+                    _ => Ok(()),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(reads.get(), 8);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_after_a_good_connection_is_tried_again_but_a_spent_quota_is_not() {
+        for last in [ReaderFailure::Quota, ReaderFailure::KeyRejected] {
+            let service = Service::new();
+            let feed = service.feed.clone();
+            let reads = Arc::new(Mutex::new(Vec::new()));
+            let seen = reads.clone();
+            let task = tokio::spawn(async move {
+                run_reader(&feed, 1, || {
+                    let (feed, seen) = (feed.clone(), seen.clone());
+                    async move {
+                        let mut seen = seen.lock().await;
+                        seen.push(tokio::time::Instant::now());
+                        match seen.len() {
+                            1 => {
+                                status(&feed, 1, "connected", "Reading").await;
+                                Err(ReaderFailure::Terminal("Refused."))
+                            }
+                            2 => Err(ReaderFailure::RateLimit),
+                            _ => Err(last),
+                        }
+                    }
+                })
+                .await
+            });
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let provider = service.snapshot().await.providers[1].clone();
+            assert_eq!(
+                (provider.state, provider.message.as_str()),
+                ("error", "Refused."),
+                "the reason stays while Mora waits"
+            );
+            let _ = tokio::time::timeout(Duration::from_secs(3600), task).await;
+            let reads = reads.lock().await;
+            assert_eq!(reads.len(), 3);
+            assert!(reads.windows(2).all(|w| (w[1] - w[0]).as_secs() == 120));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_channel_is_read_again_only_while_mora_is_on_air() {
+        let service = Service::new();
+        service.feed.lock().await.youtube_follow_channel = true;
+        let feed = service.feed.clone();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = reads.clone();
+        let task = tokio::spawn(async move {
+            run_reader(&feed, 1, || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Err(ReaderFailure::Ended) }
+            })
+            .await
+        });
+        tokio::time::sleep(Duration::from_secs(3610)).await;
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        service
+            .set_air(Air {
+                since: Some(std::time::Instant::now()),
+                ..Air::default()
+            })
+            .await;
+        tokio::time::sleep(ENDED_RECHECK + Duration::from_secs(1)).await;
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        task.abort();
+    }
+
+    #[test]
+    fn twitch_names_fall_back_to_the_login_and_escapes_decode_once() {
+        assert_eq!(twitch_name("", "viewer_1"), "viewer_1");
+        assert_eq!(twitch_name("Viewer\\s1", "viewer_1"), "Viewer 1");
+        assert_eq!(irc_unescape(r"a\\sb\:c\n"), r"a\sb;c");
+    }
+
     #[tokio::test]
     async fn quota_response_pauses_without_retrying_or_exposing_remote_text() {
         let service = Service::new();
@@ -3850,14 +4466,20 @@ mod tests {
             }
         });
         let service = Service::new();
-        tokio::time::timeout(
-            Duration::from_secs(3),
-            run_reader(&service.feed, 0, || {
-                twitch_at(&service.feed, "fixture", &endpoint)
-            }),
-        )
+        let arrived = async {
+            while service.snapshot().await.messages.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                _ = arrived => {}
+                result = run_reader(&service.feed, 0, || {
+                    twitch_at(&service.feed, "fixture", &endpoint)
+                }) => panic!("the reader stopped: {result:?}"),
+            }
+        })
         .await
-        .unwrap()
         .unwrap();
         assert_eq!(
             service.snapshot().await.messages[0].text,
@@ -4031,12 +4653,11 @@ mod tests {
             input("tiktok", "creator", "euler_fixture_key_123456789"),
         )
         .await;
-        let blocked = settings.with_extension("json.tmp");
-        std::fs::create_dir(&blocked).unwrap();
+        let busy = crate::files::hold(&settings);
         assert!(service.set_enabled("tiktok", false).await.is_err());
         assert!(service.control.lock().await.tasks[2].is_some());
         assert_ne!(service.snapshot().await.providers[2].state, "disabled");
-        std::fs::remove_dir(&blocked).unwrap();
+        drop(busy);
         service.set_enabled("tiktok", false).await.unwrap();
         // Older settings editors cannot re-enable a deliberately disabled connection.
         service
@@ -4084,7 +4705,7 @@ mod tests {
         assert_eq!(remembered[0].as_deref(), Some("Streamer"));
         assert_eq!(remembered[2].as_deref(), Some("creator"));
         assert_eq!(remembered[3], None);
-        let resumed = second.resumable();
+        let resumed = second.resumable().await;
         assert_eq!(
             resumed.len(),
             1,
@@ -4259,10 +4880,8 @@ mod tests {
         assert_eq!(fixture_connect(&first, video).await.video, "abcdefghijk");
         let second = Service::new();
         second.remember_at(path);
-        second
-            .youtube_no_key
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let resumed = fixture_connect(&second, second.resumable().pop().unwrap()).await;
+        second.feed.lock().await.settings.youtube_no_key = true;
+        let resumed = fixture_connect(&second, second.resumable().await.pop().unwrap()).await;
         assert_eq!(resumed.video, "abcdefghijk");
         assert!(resumed.channel.is_empty());
         first.disconnect("youtube").await.unwrap();
@@ -4774,14 +5393,13 @@ mod tests {
         second.restore_overlay().await;
         let restored = second.control.lock().await.url.clone();
         let answered = reqwest::get(&url).await.map(|r| r.status().as_u16());
-        let unwritable = settings_path.with_extension("json.tmp");
-        std::fs::create_dir(&unwritable).unwrap();
+        let busy = crate::files::hold(&settings_path);
         assert_eq!(
             second.overlay(false).await.unwrap_err(),
             "Chat is still on stream. Mora could not save the change."
         );
         assert!(second.updates(None, false, "stream").await.overlay_enabled);
-        std::fs::remove_dir(unwritable).unwrap();
+        drop(busy);
         second.overlay(false).await.unwrap();
         let mut third = Service::new();
         third.overlay_store = store;

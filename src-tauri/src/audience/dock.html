@@ -5,77 +5,11 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Mora chat</title>
     <style>
-      @font-face {
-        font-family: Geist;
-        src: url("__GEIST_FONT__") format("woff2");
-        font-weight: 100 900;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      .reader-title {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-      }
-      [hidden] {
-        display: none !important;
-      }
-      html,
-      body {
-        margin: 0;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-      }
+      __DOCK_SHARED__
       button {
         font: inherit;
         cursor: pointer;
         border: 0;
-      }
-      body {
-        --bg: #17181c;
-        --text: #e6e6ea;
-        --muted: #9a9ca6;
-        --faint: #7c7e88;
-        --row: #1f2025;
-        --line: #26272d;
-        --chip: #222329;
-        --warn: #f0b04a;
-        --warn-bg: rgb(240 176 74 / 12%);
-        --accent: #a9aaff;
-        --tw: #bd91ff;
-        --yt: #ff7770;
-        --tt: #25f4ee;
-        --kk: #53fc18;
-        background: var(--bg);
-        color: var(--text);
-        font:
-          13px/1.45 Geist,
-          system-ui,
-          sans-serif;
-        -webkit-font-smoothing: antialiased;
-      }
-      body[data-look="light"] {
-        --bg: #f7f7f9;
-        --text: #16171b;
-        --muted: #5d5f69;
-        --faint: #6f717b;
-        --row: #ececf0;
-        --line: #e2e2e7;
-        --chip: #ebebef;
-        --warn: #895000;
-        --warn-bg: rgb(137 80 0 / 9%);
-        --accent: #4b4bd0;
-        --tw: #7338e0;
-        --yt: #d12a1f;
-        --tt: #087f7b;
-        --kk: #2a7d00;
       }
       #dock {
         height: 100%;
@@ -86,88 +20,66 @@
       .head {
         flex: none;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 6px;
-        padding: 7px 10px;
-        border-bottom: 1px solid var(--line);
-        min-height: 34px;
-        flex-wrap: wrap;
-      }
-      .src {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 11.5px;
-        font-weight: 500;
-        color: var(--muted);
-        padding: 2px 7px 2px 6px;
-        border-radius: 999px;
-        background: var(--chip);
-        white-space: nowrap;
-      }
-      .src i {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--c);
-        flex: none;
-      }
-      .src[data-state="connecting"] i {
-        background: transparent;
-        box-shadow: inset 0 0 0 1.5px var(--c);
-        animation: pulse 1.2s ease-in-out infinite;
-      }
-      .src[data-state="problem"] {
-        color: var(--warn);
-      }
-      .src[data-state="problem"] i {
-        background: var(--warn);
-        border-radius: 1px;
-        transform: rotate(45deg);
-      }
-      .src[data-state="off"] {
-        opacity: 0.7;
-      }
-      .src[data-state="off"] i {
-        background: var(--faint);
-      }
-      .grow {
-        flex: 1;
+        min-height: 44px;
+        padding: 10px 12px;
+        box-shadow: inset 0 -1px 0 var(--line);
       }
       .delay {
-        font-size: 11.5px;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 7px;
+        background: var(--chip);
         color: var(--muted);
+        font-size: calc(12px * var(--ui));
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
+      }
+      .delay .ic {
+        width: 13px;
+        height: 13px;
       }
       .delay b {
         color: var(--text);
         font-weight: 600;
       }
-      @keyframes pulse {
-        50% {
-          opacity: 0.35;
+      .delay.none b {
+        color: var(--muted);
+        font-weight: 500;
+      }
+      /* The delay badge's change cue: a brief Ember ring and the value settling in, so a
+         shortcut pressed mid-stream shows it landed. */
+      .delay.bump {
+        animation: bump 0.9s ease-out;
+      }
+      .delay.bump b {
+        animation: settle 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes bump {
+        from {
+          box-shadow: inset 0 0 0 1.5px var(--accent);
+        }
+        to {
+          box-shadow: inset 0 0 0 1.5px transparent;
         }
       }
-      .banner {
-        flex: none;
-        margin: 8px 10px 0;
-        padding: 7px 10px;
-        border-radius: 8px;
-        font-size: 12px;
-        line-height: 1.4;
-        background: var(--warn-bg);
-        color: var(--warn);
-      }
-      .banner b {
-        font-weight: 600;
+      @keyframes settle {
+        from {
+          opacity: 0;
+          transform: translateY(3px);
+        }
       }
       .list {
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: 6px 0 8px;
-        scrollbar-width: thin;
+        padding: 8px 0 10px;
         display: flex;
         flex-direction: column;
       }
@@ -179,15 +91,36 @@
         opacity: 0.45;
       }
       .msg {
-        padding: 3px 10px;
+        display: grid;
+        grid-template-columns: 14px minmax(0, 1fr);
+        column-gap: 8px;
+        padding: 3px 12px;
         overflow-wrap: anywhere;
+      }
+      .mk {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 1.5em;
+      }
+      .mk .chat-mark {
+        fill: var(--c);
+      }
+      .content {
+        min-width: 0;
       }
       .msg:hover {
         background: var(--row);
       }
-      .msg.event { margin: 2px 6px; padding: 5px 8px; border-radius: 8px; background: color-mix(in srgb, var(--c) 18%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent); }
+      .msg.event {
+        margin: 3px 8px;
+        padding: 7px 10px 8px;
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--c) var(--card), var(--bg));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) var(--card-ring), var(--bg));
+      }
       .msg.enter {
-        animation: enter 160ms ease-out;
+        animation: enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       @keyframes enter {
         from {
@@ -199,9 +132,10 @@
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        margin-right: 5px;
+        max-width: calc(100% - 6px);
+        margin-right: 6px;
         vertical-align: top;
-        min-height: 1.45em;
+        min-height: 1.5em;
       }
       .dot {
         width: 6px;
@@ -209,96 +143,115 @@
         border-radius: 50%;
         background: var(--c);
         flex: none;
-        margin-right: 2px;
       }
       .name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         font-weight: 600;
         color: var(--nc, var(--c));
       }
-      .badge {
-        display: inline-flex;
-        align-items: center;
-        height: 1.15em;
-        padding: 0 .3em;
-        border-radius: 4px;
-        font-size: .73em;
-        font-weight: 600;
-        color: #fff;
-        letter-spacing: 0.02em;
-        background: #7338e0;
+      .msg.highlight {
+        margin: 3px 8px;
+        padding: 4px 4px;
+        border-radius: 10px;
+        background: var(--accent-soft);
       }
-      .badge.moderator {
-        background: #00a35c;
+      .msg.highlight:hover {
+        background: var(--accent-soft);
       }
-      .badge.vip {
-        background: #d6329a;
-      }
-      .badge.member {
-        background: #2b8a3e;
-      }
-      .badge img {
-        width: 1.15em;
-        height: 1.15em;
-      }
-      .msg.highlight { margin: 2px 6px; padding: 3px 4px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
       .chat-emote { display: inline-block; vertical-align: middle; font-weight: 600; }
       .chat-emote img { max-width: 2em; max-height: 2em; object-fit: contain; vertical-align: middle; }
       .chat-emote.zero { margin-left: -1.2em; position: relative; }
-      .chat-reply { display: block; color: var(--muted); font-size: .88em; }
-      .chat-event { display: block; color: var(--c); font-weight: 600; }
+      .reply-mk {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--faint, var(--muted));
+      }
+      .reply-mk .ic {
+        width: 12px;
+        height: 12px;
+      }
+      .chat-reply {
+        min-width: 0;
+        color: var(--muted);
+        font-size: 0.88em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .chat-event { display: block; color: var(--c); font-size: 0.88em; font-weight: 600; }
       .msg.action .body { font-style: italic; }
       .chat-gif.loaded { display: block; margin-top: 4px; }
-      .chat-gif img, .chat-gif canvas { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
-      .hidden-footer { flex: none; padding: 3px 10px; font-size: 11px; color: var(--muted); }
+      .chat-gif img { display: block; width: auto; height: auto; max-width: min(100%, 16em); max-height: 9em; border-radius: 6px; }
+      .hidden-footer {
+        flex: none;
+        padding: 6px 12px 8px;
+        font-size: calc(12px * var(--ui));
+        color: var(--muted);
+        box-shadow: inset 0 1px 0 var(--line);
+      }
       .new {
         position: absolute;
         left: 50%;
-        bottom: 10px;
+        bottom: 14px;
         transform: translateX(-50%);
-        padding: 5px 12px;
-        border-radius: 999px;
-        font-size: 12px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 12px 0 10px;
+        border-radius: 9px;
+        font-size: calc(12px * var(--ui));
         font-weight: 600;
         background: var(--accent);
-        color: #111;
-        box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+        color: var(--accent-ink);
+        box-shadow: 0 8px 20px rgb(0 0 0 / 32%);
         white-space: nowrap;
+        animation: rise 180ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      body[data-look="light"] .new {
-        color: #fff;
+      .new .ic {
+        stroke-width: 2.2;
       }
-      .new[hidden] {
-        display: none;
+      .new:focus-visible {
+        outline: 2px solid var(--text);
+        outline-offset: 2px;
       }
-      .empty {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        gap: 4px;
-        padding: 16px 14px 18px;
-      }
-      .empty.center {
-        justify-content: center;
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translate(-50%, 4px);
+        }
       }
       .empty h2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         margin: 0;
-        font-size: 13.5px;
+        font-size: 1em;
         font-weight: 600;
       }
-      .empty p {
-        margin: 0;
-        font-size: 12.5px;
-        color: var(--muted);
-      }
-      .path {
-        color: var(--text);
-        font-weight: 500;
+      .empty .busy {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--muted);
+        animation: pulse 1.4s ease-in-out infinite;
       }
       @media (prefers-reduced-motion: reduce) {
         .msg.enter,
+        .delay.bump,
+        .delay.bump b,
+        .new,
+        .empty .busy,
         .src[data-state="connecting"] i {
           animation: none;
+        }
+        .src,
+        .src .chat-mark {
+          transition: none;
         }
       }
 .chat-mark {
@@ -335,14 +288,6 @@
   height: 11px;
   fill: currentColor;
 }
-.chat-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 .chat-badge.art {
   border-radius: 50%;
   min-width: 15px;
@@ -362,7 +307,7 @@
     <main id="dock">
       <h1 class="reader-title">Mora chat</h1>
       <div class="head" id="head"></div>
-      <div class="banner" id="banner" hidden></div>
+      <div class="banner" id="banner" role="status" hidden></div>
       <div class="empty" id="empty">
         <h2>No chats connected</h2>
         <p>Add a chat in Mora under Chat.</p>
@@ -380,14 +325,10 @@
     <!-- Translate the template before the first viewer message arrives. -->
     <script>__MORA_SURFACE_LOCALE__</script>
     <script>__CHAT_PRESENTATION__</script>
+    <script>__DOCK_SCRIPT__</script>
     <script>
       "use strict";
-      const { t, count } = window.MoraSurface;
       const WORDS = /[\p{L}\p{N}]+/gu;
-
-      const presentation = window.MoraChatPresentation;
-      const $ = (id) => document.getElementById(id),
-        token = new URLSearchParams(location.search).get("token") || "";
       const imageAt = (key) => "/e/" + key + "?" + new URLSearchParams({ token });
       const source = {
         twitch: ["Twitch", "--tw"],
@@ -395,42 +336,37 @@
         tiktok: ["TikTok", "--tt"],
         kick: ["Kick", "--kk"],
       };
-      let cursor = null,
+      let shownDelay = null,
+        drawnHead = null,
+        newestSeen = 0,
+        cursor = null,
         session = null,
         identityRevision = null,
         messages = [],
         unread = 0,
         atBottom = true,
-        seenReady = false,
-        offline = false,
-        expired = false,
-        busy = false,
         updatingRows = false,
-        renderedSignature = null,
-        unreachableSince = 0,
-        lostPosted = false,
-        timer;
-      const el = (tag, cls, text) => {
-        const n = document.createElement(tag);
-        if (cls) n.className = cls;
-        if (text !== undefined) n.textContent = text;
-        return n;
+        renderedSignature = null;
+      Object.assign(ICONS, {
+        timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+        reply: '<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
+        down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+      });
+      // 45 s, then 1 min 30 s: the same wording as the on-stream delay badge.
+      const delayText = (secs) => {
+        if (secs < 60) return t("{seconds} s", { seconds: number(secs) });
+        const minutes = Math.floor(secs / 60), seconds = secs % 60;
+        return seconds
+          ? t("{minutes} min {seconds} s", { minutes: number(minutes), seconds: number(seconds) })
+          : t("{minutes} min", { minutes: number(minutes) });
       };
       const nearBottom = () =>
         $("list").scrollHeight - $("list").scrollTop - $("list").clientHeight <
         8;
-      function setEmpty(title, detail) {
-        const box = $("empty");
-        box.replaceChildren(el("h2", "", t(title)), ...(detail ? [el("p", "", t(detail))] : []));
-        box.hidden = false;
-        $("list").hidden = true;
-        $("new").hidden = true;
-      }
       function pill() {
         const n = $("new");
         n.hidden = !unread;
-        n.textContent =
-          count(unread, "{count} new message", "{count} new messages");
+        n.replaceChildren(icon("down"), count(unread, "{count} new message", "{count} new messages"));
       }
       $("new").addEventListener("click", () => {
         $("list").scrollTo({
@@ -483,25 +419,38 @@
           row = el("div", enter ? "msg enter" : "msg");
         row.dataset.seq = String(m.seq);
         row.style.setProperty("--c", `var(${palette[1]})`);
-        const who = el("span", "who"), name = el("span", "name", m.author);
+        const who = el("span", "who"), name = el("span", "name", m.author),
+          mk = el("span", "mk"), content = el("div", "content");
+        mk.setAttribute("aria-hidden", "true");
+        // Each part takes its own direction, so right-to-left text keeps its punctuation.
+        name.dir = "auto";
+        name.title = m.author;
         if (style === "original") {
-          const mark = presentation.svg(presentation.MARKS[m.source] || "", "chat-mark");
-          mark.style.fill = "var(--c)";
-          who.append(mark);
+          mk.append(presentation.svg(presentation.MARKS[m.source] || "", "chat-mark"));
           for (const badge of m.badges || []) {
             const node = presentation.badgeNode(m.source, badge, imageAt, MoraSurface);
             if (node) who.append(node);
           }
           name.style.setProperty("--nc", presentation.nameColour(m, look === "light"));
         } else {
-          const dot = el("span", "dot"); dot.title = palette[0]; dot.setAttribute("aria-hidden", "true");
-          who.append(dot);
+          const dot = el("span", "dot"); dot.title = palette[0];
+          mk.append(dot);
         }
         who.append(name);
-        if (m.event) { row.classList.add("event"); row.append(el("span", "chat-event", presentation.eventLabel(m.event, MoraSurface))); }
-        row.append(who);
+        if (m.reply) {
+          const mark = el("span", "reply-mk");
+          mark.setAttribute("aria-hidden", "true");
+          mark.append(icon("reply"));
+          const reply = el("span", "chat-reply", t("Reply to {author}: {excerpt}", { author: m.reply.author, excerpt: m.reply.excerpt }));
+          reply.dir = "auto";
+          row.append(mark, reply);
+        }
+        row.append(mk, content);
+        if (m.event) { row.classList.add("event"); content.append(el("span", "chat-event", presentation.eventLabel(m.event, MoraSurface))); }
+        content.append(who);
         const body = el("span", "body"),
           text = String(m.text || "");
+        body.dir = "auto";
         const own = channels[m.source]?.toLowerCase();
         const words = (value) => String(value || "").toLowerCase().match(WORDS) || [];
         const tokens = words(text);
@@ -512,12 +461,11 @@
         };
         if ((settings?.highlight_name && own && hasPhrase(own)) ||
             (settings?.highlight_words || []).some(hasPhrase)) row.classList.add("highlight");
-        if (m.reply) row.append(el("span", "chat-reply", t("Reply to {author}: {excerpt}", { author: m.reply.author, excerpt: m.reply.excerpt })));
-        if (m.first_message) row.append(el("span", "chat-event", t("First message")));
+        if (m.first_message) content.append(el("span", "chat-event", t("First message")));
         if (m.action) row.classList.add("action");
         const emote = (part) => presentation.emoteNode(part, { locale: MoraSurface, providers: settings?.emote_providers || {}, loadImage: imageAt });
         body.append(...presentation.bodyNodes(m, emote, gifNode));
-        row.append(body);
+        content.append(body);
         row.setAttribute("aria-label", t("{author} on {platform}: {text}", { author: m.author, platform: palette[0], text }));
         return row;
       }
@@ -526,9 +474,12 @@
           providers = update.providers.filter((p) => p.channel),
           look = data.look === "light" ? "light" : "dark";
         document.body.dataset.look = look;
-        const head = $("head");
-        head.replaceChildren();
-        if (providers.length) {
+        const secs = Math.max(0, Math.round(Number(data.delay_secs) || 0)),
+          head = $("head"),
+          drawn = JSON.stringify([secs, providers.map((p) => [p.source, p.state, p.message])]);
+        if (drawn !== drawnHead) {
+          drawnHead = drawn;
+          head.replaceChildren();
           for (const p of providers) {
             const meta = source[p.source] || [p.source, "--muted"],
               chip = el("span", "src");
@@ -540,34 +491,32 @@
                   : ["error", "paused"].includes(p.state)
                     ? "problem"
                     : "off";
-            chip.style.setProperty("--c", `var(${meta[1]})`);
-            chip.title = t(p.message || p.state);
-            chip.append(el("i"), meta[0]);
+            chip.dataset.source = p.source;
+            chip.title = `${meta[0]}: ${t(p.message || p.state)}`;
+            const pip = el("i");
+            pip.setAttribute("aria-hidden", "true");
+            chip.append(presentation.svg(presentation.MARKS[p.source] || "", "chat-mark"), el("span", "reader-title", meta[0]), pip);
             head.append(chip);
           }
-        } else head.append(el("span", "delay", t("No chats connected")));
-        head.append(el("span", "grow"));
-        const delay = el("span", "delay");
-        delay.append(
-          t("Delay") + " ",
-          el("b", "", `${Math.max(0, Number(data.delay_secs) || 0)} s`),
-        );
-        head.append(delay);
+          head.append(el("span", "grow"));
+          const delay = el("span", secs ? "delay" : "delay none");
+          delay.append(icon("timer"), el("b", "", secs ? delayText(secs) : t("No delay")));
+          delay.setAttribute("aria-label", secs ? `${t("Delay")} ${delayText(secs)}` : t("No delay"));
+          // Never on the first paint: the pill appearing is not a change.
+          if (shownDelay !== null && shownDelay !== secs) delay.classList.add("bump");
+          shownDelay = secs;
+          head.append(delay);
+        }
         const problem = providers.find((p) =>
             ["paused", "error"].includes(p.state),
           ),
           banner = $("banner");
-        banner.hidden = !problem && !offline;
-        if (offline) {
-          banner.replaceChildren(
-            el("b", "", t("Can't reach Mora.")),
-            " " + t("Reconnecting by itself. Messages below are from before."),
-          );
-        } else if (problem) {
+        banner.hidden = !problem;
+        if (problem) {
           const name = (source[problem.source] || [problem.source])[0];
-          banner.replaceChildren(
-            el("b", "", t("{name} chat paused.", { name })),
-            " " + t("{reason} Other chats continue.", { reason: t(problem.message || "Check the chat in Mora.") }),
+          setBanner(
+            t("{name} chat paused.", { name }),
+            t("{reason} Other chats continue.", { reason: t(problem.message || "Check the chat in Mora.") }),
           );
         }
         const retained = new Set(update.retained || []),
@@ -580,7 +529,7 @@
         const footer = $("hiddenFooter");
         footer.textContent = update.hidden_dock ? count(update.hidden_dock, "Hidden here: {count} recent message", "Hidden here: {count} recent messages") : "";
         footer.hidden = !footer.textContent;
-        document.body.style.fontSize = ({ S: 12, M: 13, L: 15, XL: 17 })[settings.dock_text] + "px";
+        document.body.style.setProperty("--ui", (({ S: 12, L: 15, XL: 17 })[settings.dock_text] || 13) / 13);
         if (!providers.length) {
           setEmpty(
             "No chats connected",
@@ -590,7 +539,7 @@
         }
         if (!messages.length) {
           const connecting = providers.some((p) => p.state === "connecting");
-          setEmpty(connecting ? "Connecting to your chats" : "Listening for messages");
+          setEmpty(connecting ? "Connecting to your chats" : "Listening for messages", "", connecting ? "busy" : "");
           return;
         }
         $("empty").hidden = true;
@@ -601,11 +550,10 @@
           previous = list.scrollTop,
           fresh = new Set(incoming.map((m) => m.seq));
         list.hidden = false;
-        list.dataset.dim = String(offline);
+        list.dataset.dim = "false";
         const signature = JSON.stringify([
           update.identity_revision,
           update.name_style,
-          data.channels,
           look,
           settings,
         ]);
@@ -659,113 +607,47 @@
                 list.getBoundingClientRect().top -
                 anchor.offset;
           }
-          unread += incoming.length;
+          // A refetch after an identity change brings back messages already counted.
+          unread += incoming.filter((m) => m.seq > newestSeen).length;
         }
+        newestSeen = Math.max(newestSeen, ...messages.map((m) => m.seq));
         updatingRows = false;
         pill();
       }
-      function unreachable() {
-        if (expired) return;
-        if (!unreachableSince) unreachableSince = Date.now();
-        if (!lostPosted && Date.now() - unreachableSince >= 10_000) {
-          lostPosted = true;
-          parent.postMessage("lost", "*");
-        }
-        offline = true;
-        const banner = $("banner");
-        banner.hidden = false;
-        banner.replaceChildren(
-          el("b", "", t("Can't reach Mora.")),
-          " " + t("Reconnecting by itself. Messages below are from before."),
-        );
-        $("list").dataset.dim = "true";
-      }
-      function replaced() {
-        expired = true;
+      function restart() {
         messages = [];
-        $("head").hidden = true;
-        $("banner").hidden = true;
-        $("list").hidden = true;
-        $("new").hidden = true;
-        $("empty").classList.add("center");
-        setEmpty(
-          "This dock link was replaced",
-          "Close OBS, then in Mora open Overlays and select Add to OBS. Mora updates this dock for you.",
-        );
+        cursor = null;
       }
-      async function refresh() {
-        if (busy || document.hidden || expired) return;
-        busy = true;
-        try {
-          const q = new URLSearchParams({ token });
-          if (cursor !== null) q.set("after", String(cursor));
-          const response = await fetch("/state?" + q, {
-            signal: AbortSignal.timeout(5000),
-            cache: "no-store",
-          });
-          if (response.status === 403) {
-            replaced();
-            return;
-          }
-          if (!response.ok) throw Error("unreachable");
-          let data = await response.json();
+      followMora({
+        every: 1000,
+        content: ["list", "new"],
+        async read() {
+          let data = await ask("/state", cursor === null ? {} : { after: cursor });
           if (session !== null && data.session !== session) {
-            const fresh = await fetch(
-              "/state?" + new URLSearchParams({ token }),
-              { signal: AbortSignal.timeout(5000), cache: "no-store" },
-            );
-            if (fresh.status === 403) {
-              replaced();
-              return;
-            }
-            if (!fresh.ok) throw Error("unreachable");
-            data = await fresh.json();
-            messages = [];
-            cursor = null;
+            // Mora restarted, so its message numbers start again.
+            data = await ask("/state");
+            restart();
             identityRevision = null;
             renderedSignature = null;
             unread = 0;
+            newestSeen = 0;
             atBottom = true;
           }
           session = data.session;
-          if (
-            identityRevision !== null &&
-            identityRevision !== data.feed.identity_revision
-          ) {
-            const fresh = await fetch(
-              "/state?" + new URLSearchParams({ token }),
-              { signal: AbortSignal.timeout(5000), cache: "no-store" },
-            );
-            if (!fresh.ok) throw Error("unreachable");
-            data = await fresh.json();
-            messages = [];
-            cursor = null;
+          if (identityRevision !== null && identityRevision !== data.feed.identity_revision) {
+            data = await ask("/state");
+            restart();
           }
           identityRevision = data.feed.identity_revision;
-          offline = false;
-          unreachableSince = 0;
-          lostPosted = false;
           cursor = data.feed.cursor;
-          render(data);
-          if (!seenReady) {
-            seenReady = true;
-            parent.postMessage("ready", "*");
-          }
-        } catch {
-          unreachable();
-        } finally {
-          busy = false;
-          clearTimeout(timer);
-          timer = setTimeout(refresh, 1000);
-        }
-      }
-      document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) {
-          clearTimeout(timer);
-          void refresh();
-        }
+          return data;
+        },
+        show: render,
+        lost() {
+          setBanner(t("Can't reach Mora."), t("Reconnecting by itself. Messages below are from before."));
+          $("list").dataset.dim = "true";
+        },
       });
-      void refresh();
     </script>
   </body>
 </html>

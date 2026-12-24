@@ -83,6 +83,8 @@ pub struct ChatSettings {
     pub bubble_look: Option<String>,
     /// "dark" or "light" OBS chat dock; `None` until first chosen.
     pub dock_look: Option<String>,
+    /// What the viewers dock shows: "both", "total" or "platforms"; `None` is both.
+    pub viewers_show: Option<String>,
 }
 
 /// Platforms in display order.
@@ -128,6 +130,7 @@ impl Default for ChatSettings {
             name_style: None,
             bubble_look: None,
             dock_look: None,
+            viewers_show: None,
         }
     }
 }
@@ -156,14 +159,15 @@ impl ChatSettings {
         if !["S", "M", "L", "XL"].contains(&self.dock_text.as_str()) {
             return Err("Choose a dock text size.");
         }
-        let one_of = |value: &Option<String>, allowed: [&str; 2]| {
+        let one_of = |value: &Option<String>, allowed: &[&str]| {
             value
                 .as_deref()
                 .is_none_or(|value| allowed.contains(&value))
         };
-        if !one_of(&self.name_style, ["platform", "original"])
-            || !one_of(&self.bubble_look, ["dark", "light"])
-            || !one_of(&self.dock_look, ["dark", "light"])
+        if !one_of(&self.name_style, &["platform", "original"])
+            || !one_of(&self.bubble_look, &["dark", "light"])
+            || !one_of(&self.dock_look, &["dark", "light"])
+            || !one_of(&self.viewers_show, &["both", "total", "platforms"])
         {
             return Err("Choose a listed chat look.");
         }
@@ -308,13 +312,7 @@ impl Store {
     }
 }
 fn save(path: &Path, settings: &ChatSettings) -> Result<(), String> {
-    std::fs::create_dir_all(path.parent().ok_or("Invalid app data location.")?)
-        .map_err(|_| "Could not create chat settings folder.")?;
-    let temp = path.with_extension("json.tmp");
-    let bytes = serde_json::to_vec(settings).map_err(|_| "Could not encode chat settings.")?;
-    std::fs::write(&temp, bytes).map_err(|_| "Could not save chat settings.")?;
-    std::fs::rename(temp, path).map_err(|_| "Could not replace chat settings.")?;
-    Ok(())
+    crate::files::write_json(path, settings).map_err(|_| "Could not save chat settings.".into())
 }
 
 // unit: unreadable and failed settings writes injected; Mora's backend runs only inside its Tauri window.
@@ -338,7 +336,7 @@ mod tests {
             let result = store.save(&ChatSettings::default());
             assert!(result.is_err(), "a failed load must block saving defaults");
             assert_eq!(std::fs::read(&path).unwrap(), original);
-            assert!(!path.with_extension("json.tmp").exists());
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         }
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -354,7 +352,6 @@ mod tests {
         let folder = std::env::temp_dir().join(streamshift_relay::gen_publish_token());
         std::fs::create_dir(&folder).unwrap();
         let path = folder.join("chat-settings.json");
-        let temporary = path.with_extension("json.tmp");
         let original = br#"{"hide_bots":true,"highlight_words":["caf\u00e9"]}"#;
         std::fs::write(&path, original).unwrap();
         let mut store = Store::new();
@@ -362,10 +359,10 @@ mod tests {
         assert!(settings.hide_bots);
         assert_eq!(settings.highlight_words, vec!["café"]);
         settings.dock_text = "XL".into();
-        std::fs::create_dir(&temporary).unwrap();
+        let busy = crate::files::hold(&path);
         assert!(store.save(&settings).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
-        std::fs::remove_dir(&temporary).unwrap();
+        drop(busy);
         store.save(&settings).unwrap();
         assert_eq!(Store::new().load(path), settings);
         std::fs::remove_dir_all(folder).unwrap();

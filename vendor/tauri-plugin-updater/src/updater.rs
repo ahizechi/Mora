@@ -697,7 +697,12 @@ impl Update {
         let buffer = bounded_body(response, 64 * 1024 * 1024, &mut on_chunk).await?;
         on_download_finish();
 
-        verify_signature(&buffer, &self.signature, &self.config.pubkey)?;
+        verify_signature(
+            &buffer,
+            &self.signature,
+            &self.config.pubkey,
+            &self.version,
+        )?;
 
         Ok(buffer)
     }
@@ -1475,7 +1480,12 @@ async fn bounded_body(
     Ok(buffer)
 }
 
-fn verify_signature(data: &[u8], release_signature: &str, pub_key: &str) -> Result<bool> {
+fn verify_signature(
+    data: &[u8],
+    release_signature: &str,
+    pub_key: &str,
+    version: &str,
+) -> Result<()> {
     // we need to convert the pub key
     let pub_key_decoded = base64_to_string(pub_key)?;
     let public_key = PublicKey::decode(&pub_key_decoded)?;
@@ -1484,7 +1494,16 @@ fn verify_signature(data: &[u8], release_signature: &str, pub_key: &str) -> Resu
 
     // Validate signature or bail out
     public_key.verify(data, &signature, true)?;
-    Ok(true)
+    // The signature also covers its comment, which names the version it was made for. Without
+    // this, an update feed could offer an old signed installer under a new version number.
+    let signed = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    if signed != Some(version) {
+        return Err(Error::SignedForAnotherVersion(version.into()));
+    }
+    Ok(())
 }
 
 fn base64_to_string(base64_string: &str) -> Result<String> {
@@ -1585,6 +1604,20 @@ fn escape_msi_property_arg(arg: impl AsRef<OsStr>) -> String {
 // unit: the vendored updater's download limits, kept with its patched source.
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_installer_is_accepted_only_for_the_version_it_was_signed_for() {
+        use super::verify_signature;
+        // Made with a throwaway key over the text "hello": one signature names 3.1.0, one no version.
+        const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCQTc3QjMwNzY3NkUxODcKUldTSDRYWjJNSHVubTIyajB4Q3FaZEpUQjRYL2hodFk4V1VaeDg0VXd3OXVYQUJMQWNDNGJLbVYK";
+        const SIGNED_3_1_0: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTSDRYWjJNSHVubTBSTGpzQmg3am9qZTNXSGpvSVJDczFCaDA4andWS2pYK21MMExuOU1vWUpSa3JDOGFOek5HV3dXdHVoTE9mQitFZERXS2puZHFJMXBHV3VHaFpKMWdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDkwNTU5CWZpbGU6Zi50eHQJdmVyc2lvbjozLjEuMAp1akluTi9yYWh1NUNrVVphSlNnemhxakQvdmd1ZG11RmVYVzJOekI3SDdNaXM1UFRCdGR5SmRXSTE1RWRVSGQ1L3lyQ0Z6TUJWeWl4bExuaG5USCtBUT09Cg==";
+        const NO_VERSION: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTSDRYWjJNSHVubTZLTit1TEQwZGpyZmhFMlI2dmx1R3RaOVhlZVNvVDlxbzE3VkRzZEpqOVJXNHgvdGdHa3BnU0wvYUpDalpmYzQvSzNhOVVwbFAwcjdBWWlDSUZtZWdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDkwNTU5CWZpbGU6Zi50eHQKMTVCV1UwSDdCSWJmYkl4OUhhV2dKM1VuSnF1ZWN0aXV3WUIxelFnU20rSllJVk9FdzVMbjlUbGFwck1yTlArelVlWVUvQm1Xa3RuZUNEWWF4U0p6Q0E9PQo=";
+
+        assert!(verify_signature(b"hello", SIGNED_3_1_0, KEY, "3.1.0").is_ok());
+        assert!(verify_signature(b"hello", SIGNED_3_1_0, KEY, "3.2.0").is_err());
+        assert!(verify_signature(b"hello", NO_VERSION, KEY, "3.1.0").is_err());
+        assert!(verify_signature(b"other", SIGNED_3_1_0, KEY, "3.1.0").is_err());
+    }
 
     #[test]
     #[cfg(windows)]

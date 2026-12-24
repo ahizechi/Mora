@@ -52,6 +52,77 @@
     return el;
   };
   const { icon, tile } = window.MoraIcons;
+  // A joined strip picks one of a few. Like a menu, it has a value, can be disabled and says "change".
+  for (const strip of document.querySelectorAll(".choices, .picks")) {
+    const options = [...strip.children].filter((option) => option.dataset.value);
+    if (!options.length) continue;
+    const choose = (value) => { for (const option of options) option.setAttribute("aria-pressed", String(option.dataset.value === value)); };
+    Object.defineProperties(strip, {
+      value: { get: () => options.find((option) => option.getAttribute("aria-pressed") === "true")?.dataset.value ?? "", set: (value) => choose(String(value)) },
+      disabled: { get: () => options[0].disabled, set: (off) => { for (const option of options) option.disabled = Boolean(off); } },
+    });
+    choose(options[0].dataset.value);
+    for (const option of options) option.addEventListener("click", () => {
+      if (strip.value === option.dataset.value) return;
+      choose(option.dataset.value);
+      strip.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  // A pop-up closes like Esc when a click lands behind it, so each dialog's own cancel handler
+  // still decides (a save or stop in progress keeps it open). The press must start behind it too,
+  // so dragging out of a field never closes one.
+  function dismiss(dialog) {
+    if (dialog?.open && dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+  }
+  // A pop-up opened by mouse, touch or on its own takes focus itself, so no control shows a focus
+  // ring until Tab is pressed; opened from the keyboard, focus goes into it as usual.
+  let lastInput = "none";
+  document.addEventListener("pointerdown", () => { lastInput = "pointer"; }, true);
+  document.addEventListener("keydown", () => { lastInput = "key"; }, true);
+  const nativeShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    stopRecording();
+    nativeShowModal.call(this);
+    if (lastInput !== "pointer") return;
+    if (!this.hasAttribute("tabindex")) this.tabIndex = -1;
+    this.focus({ preventScroll: true });
+  };
+  const focusField = (el) => { if (lastInput !== "pointer") el?.focus(); };
+  window.MoraFocusField = focusField;
+  let pressedBackdrop = null;
+  document.addEventListener("pointerdown", (event) => {
+    pressedBackdrop = event.target instanceof HTMLDialogElement ? event.target : null;
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLDialogElement && pressedBackdrop === event.target) dismiss(event.target);
+  });
+  // A dialog's close event is queued, so it can arrive after the dialog has opened again; its
+  // handlers (closing an editor, returning focus) must not run then.
+  document.addEventListener("close", (event) => {
+    if (event.target instanceof HTMLDialogElement && event.target.open) event.stopImmediatePropagation();
+  }, true);
+  for (const done of document.querySelectorAll("[data-close]")) done.addEventListener("click", () => dismiss(done.closest("dialog")));
+  // Keeps a pop-up open while its work runs. Esc is stopped as a key too, because the browser
+  // closes a dialog on a repeated Esc whatever its cancel handler says.
+  function holdOpen(dialog, busy) {
+    dialog.addEventListener("cancel", (event) => { if (busy()) event.preventDefault(); });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && dialog.open && busy()) event.preventDefault();
+    }, true);
+  }
+  // A button that is switched off while its change saves loses the keyboard; this gives it back.
+  function keepFocus() {
+    const held = document.activeElement;
+    return () => {
+      if (document.activeElement === document.body && held?.getClientRects().length) held.focus();
+    };
+  }
+  // Goes back to the pop-up another one was opened from, unless an install has taken over.
+  function reopen(dialog, focus) {
+    if (dialog.open || !$("updateModal").hidden) return;
+    dialog.showModal();
+    focus?.focus({ preventScroll: true });
+  }
   function browserLink(el, label, accessible = label) {
     if (el.dataset.browserLabel !== label) {
       el.replaceChildren(document.createTextNode(label), icon("arrow-up-right"));
@@ -60,6 +131,12 @@
     if (!el.hasAttribute("data-live-center"))
       el.setAttribute("aria-label", t("{label}, opens in your browser", { label: accessible }));
   }
+  $("previewLess").append(icon("minus"));
+  $("previewMore").append(icon("plus"));
+  text("previewSentence", t("Viewers are {delay} seconds behind", { delay: number(30) }));
+  $("decreaseDelay").append(icon("minus"));
+  $("increaseDelay").append(icon("plus"));
+  for (const clear of document.querySelectorAll(".clear")) clear.append(icon("x"));
   for (const el of document.querySelectorAll(".external-link")) {
     const label = el.textContent.trim();
     if (label) browserLink(el, label, el.getAttribute("aria-label") || label);
@@ -81,8 +158,11 @@
       indicator.setAttribute("aria-hidden", "true");
       host.append(indicator);
     }
-    indicator.getAnimations().forEach(animation => animation.cancel());
     const box = selected.getBoundingClientRect(), parent = host.getBoundingClientRect();
+    const place = [box.left - parent.left, box.top - parent.top, box.width, box.height].join();
+    if (indicator.dataset.place === place) return;
+    indicator.dataset.place = place;
+    indicator.getAnimations().forEach(animation => animation.cancel());
     indicator.style.left = `${box.left - parent.left}px`;
     indicator.style.top = `${box.top - parent.top}px`;
     indicator.style.width = `${box.width}px`;
@@ -94,7 +174,6 @@
   }
   // Tiles mark entities (outputs, chats, inputs). Settings lists carry none, so titles share one edge.
   document.querySelectorAll("details > summary").forEach(summary => summary.append(icon("chevron-right")));
-  $("lastStreamEmpty").prepend(icon("inbox"));
   reducedMotion.addEventListener("change", event => {
     if (event.matches) document.getAnimations().forEach(animation => animation.cancel());
   });
@@ -105,19 +184,24 @@
     });
   }
   window.addEventListener("resize", syncIndicators);
-  // The first view is shown without show(), and Geist can finish loading after it.
+  // A tab changes width when Geist loads or its dot appears, and moves the tabs after it.
+  const tabSizes = new ResizeObserver(syncIndicators);
+  document.querySelectorAll("#navigation > button, .tabs[role=tablist] > [role=tab]").forEach(tab => tabSizes.observe(tab));
   syncIndicators();
-  void document.fonts.ready.then(syncIndicators);
-  const labels = {
-    twitch: "Twitch",
-    youtube: "YouTube",
-    tiktok: "TikTok",
-    kick: "Kick",
-  };
+  const labels = window.MoraChatPresentation.PLATFORM;
   const regions = window.MoraProviders.regions;
-  // Message arrivals stay still in the panel; the on-stream overlay keeps its fades.
-  const preview = new MoraChatView($("chatMessages"), { motion: false, locale, keep: 9 });
-  preview.setEmoteLoader((key) => invoke("audience_emote_image", { key }));
+  // The Messages tab shows the same messages in both styles, and picking a picture picks its style.
+  // Arrivals stay still in the panel; the on-stream overlay keeps its fades.
+  const preview = new MoraChatView($("chatMessages"), { motion: false, locale, keep: 6 });
+  const simplePreview = new MoraChatView($("chatMessagesSimple"), { motion: false, locale, keep: 6 });
+  const previews = [simplePreview, preview];
+  simplePreview.setMode("platform");
+  preview.setMode("original");
+  // The Dock and On stream tabs show the same example as the dock and the overlay will.
+  const dockPreview = new MoraChatView($("dockMessages"), { motion: false, locale, keep: 9 });
+  const streamPreview = new MoraChatView($("streamMessages"), { motion: false, locale, keep: 5 });
+  for (const view of [...previews, dockPreview, streamPreview])
+    view.setEmoteLoader((key) => invoke("audience_emote_image", { key }));
   // Sample messages demonstrate the chosen look without displaying live comments.
   const SAMPLE_PEOPLE = [
     ["twitch", "mod_kira", "#1E90FF", [{ kind: "moderator" }, { kind: "subscriber", value: 26 }]],
@@ -142,7 +226,8 @@
     "how long have you played?", "mods are on it today", "chat is moving today",
   ];
   const sampleChat = { messages: [], next: 0, timer: 0 };
-  let testLivePreview = false;
+  // Renderer tests draw their own rows in the Messages example through this.
+  let testRows = null;
   function sampleMessage() {
     const i = sampleChat.next++;
     const [source, author, color, badges] = SAMPLE_PEOPLE[i % SAMPLE_PEOPLE.length];
@@ -159,7 +244,7 @@
   // Eight lines show; one more waits above the box so the next arrival scrolls a whole line.
   for (let i = 0; i < 9; i++) sampleChat.messages.push(sampleMessage());
   function sampleRunning() {
-    return state.view === "chat" && !document.hidden && !$("chatMessagesPanel").hidden && (!testLivePreview || !state.messages.length);
+    return state.view === "chat" && !document.hidden && !($("chatDockPanel").hidden && $("chatStreamPanel").hidden);
   }
   function tickSample() {
     sampleChat.timer = 0;
@@ -249,49 +334,26 @@
   // The example chat sits on the panel background, so its names are coloured for the panel's
   // tone; the on-stream bubble look only applies to the overlay.
   const panelTone = () => (document.documentElement.dataset.tone === "light" ? "light" : "dark");
-  new MutationObserver(() => preview.setLook(panelTone())).observe(document.documentElement, {
+  new MutationObserver(() => previews.forEach((view) => view.setLook(panelTone()))).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["data-tone"],
   });
   function applyChatPresentation() {
-    preview.setMode(nameStyle);
-    preview.setLook(panelTone());
-    document.querySelectorAll("[data-chat-style]").forEach((choice) => {
-      choice.setAttribute(
-        "aria-pressed",
-        String(choice.dataset.chatStyle === nameStyle),
-      );
-    });
-    document.querySelectorAll("[data-chat-look]").forEach((choice) => {
-      choice.setAttribute(
-        "aria-pressed",
-        String(choice.dataset.chatLook === bubbleLook),
-      );
-    });
+    for (const view of previews) view.setLook(panelTone());
+    streamPreview.setLook(bubbleLook);
+    $("chatStyle").value = nameStyle;
+    $("chatLook").value = bubbleLook;
   }
   applyChatPresentation();
-  $("chatMessagesPanel").addEventListener("click", (event) => {
-    const choice = event.target.closest("[data-chat-style]");
-    if (!choice) return;
-    nameStyle = choice.dataset.chatStyle;
+  const saveChatPresentation = () => {
     applyChatPresentation();
     renderTwitchStrip();
-    void invoke("audience_presentation", { nameStyle, bubbleLook }).catch(
-      (error) => toast(errorText(error)),
-    );
-  });
-  $("chatStreamPanel").addEventListener("click", (event) => {
-    const choice = event.target.closest("[data-chat-look]");
-    if (!choice) return;
-    bubbleLook = choice.dataset.chatLook;
-    applyChatPresentation();
-    void invoke("audience_presentation", { nameStyle, bubbleLook }).catch(
-      (error) => toast(errorText(error)),
-    );
-  });
+    void invoke("audience_presentation", { nameStyle, bubbleLook }).catch((error) => toast(errorText(error)));
+  };
+  $("chatStyle").addEventListener("change", (event) => { nameStyle = event.target.value; saveChatPresentation(); });
+  $("chatLook").addEventListener("change", (event) => { bubbleLook = event.target.value; saveChatPresentation(); });
   window.MoraAppearance.mount(t);
-  // "Mora" then the version in mono, as one heading.
-  const showVersion = version => $("installedVersion").replaceChildren("Mora ", node("span", "mono version", version));
+  const showVersion = version => text("installedVersion", version);
   TA?.app?.getVersion?.().then(showVersion).catch(() => {});
   const notesDialog = $("releaseNotesDialog");
   let releaseNotes = null, notesTask = null, notesPhase = "loading";
@@ -300,7 +362,7 @@
       ? t("What's new in {version}", { version: releaseNotes.version }) : t("What's new"));
     text("releaseNotesStatus", notesPhase === "loading" ? t("Loading release notes…")
       : notesPhase === "error" ? t("Could not load release notes. Try again.")
-      : !releaseNotes.notes.length ? t("Release notes are not available for this version.") : "");
+      : !releaseNotes.notes.length ? t("Release notes are not available for this version") : "");
     $("releaseNotesStatus").hidden = !$("releaseNotesStatus").textContent;
     $("retryReleaseNotes").hidden = notesPhase !== "error";
     $("releaseNotesList").replaceChildren(...(releaseNotes?.notes || []).map(note => node("li", "", t(note))));
@@ -361,6 +423,7 @@
     state.rateWarnBytes = panel.rate_warn_bytes;
     state.preview = s.start_delay;
     state.seen = s.setup_seen;
+    state.shortcutSound = Boolean(s.shortcut_sound);
     state.encoder = s.encoder === "slobs" ? "slobs" : "obs";
     for (const action of Object.keys(shortcutIds)) shortcuts[action] = s.shortcuts[action] ?? "";
   }
@@ -376,6 +439,7 @@
       bubbleLook = store("mora.chatBubbles") === "light" ? "light" : "dark";
       await invoke("audience_presentation", { nameStyle, bubbleLook });
     }
+    state.viewersShow = look.viewers_show || "both";
     if (look.dock_look) state.dockLook = look.dock_look;
     else {
       state.dockLook = store("mora.dockLook") === "light" ? "light" : "dark";
@@ -386,7 +450,8 @@
   const savePreferences = (preferences) =>
     invoke("set_panel_preferences", preferences).catch((error) => toast(errorText(error)));
   // Backend order of audience_snapshot's `remembered` channels.
-  const chatSources = ["twitch", "youtube", "tiktok", "kick"];
+  // In the order the backend lists providers.
+  const chatSources = Object.keys(labels);
   const state = {
     view: "live",
     snap: null,
@@ -398,22 +463,19 @@
     dock: null,
     dockLook: "dark",
     dockAdded: false,
-    messages: [],
+    viewersDockAdded: false,
+    viewersShow: "both",
     chatSettings: null,
     emoteStatus: {},
     alerts: null,
-    obs: { state: "waiting", version: "", scenes: [], current: null, settings: { enabled: false, port: 4455, rules: [], other: "keep" } },
-    cursor: null,
-    identityRevision: null,
+    obs: { state: "waiting", version: "", settings: { enabled: false, port: 4455 } },
     max: 120,
-    selected: 30,
     preview: 0,
     undo: null,
     change: null,
     showSetup: false,
     seen: false,
     encoder: "obs",
-    stopped: false,
     lastStream: null,
     aitum: { state: "checking", version: "" },
   };
@@ -423,7 +485,7 @@
   const inputUsed = (i) => i.connected || i.state === "ending" ||
     (state.snap?.destinations || []).some(d => d.enabled && (d.orientation || "landscape") === i.orientation);
   const inputName = (orientation) => t(orientation === "vertical" ? "Vertical" : "Landscape");
-  const inputWaitText = (i) => i.state === "error" ? "Error" : i.orientation === "vertical" ? "Waiting for vertical video" : "Waiting for your stream";
+  const inputWaitText = (i) => i.state === "error" ? "Error" : i.orientation === "vertical" ? "Waiting" : "Waiting for your stream";
   const ENDING_TEXT = "Sending the last seconds";
   function inputWaiting(d) {
     const input = inputRows().find(i => i.orientation === (d.orientation || "landscape"));
@@ -439,9 +501,9 @@
   // One checklist row: its state word, a dot by kind (done, todo, idle) and a ring that turns into a check.
   function setCheck(id, label, kind) {
     const el = $(id);
-    el.textContent = label;
+    text(id, label);
     el.dataset.state = kind;
-    const ring = el.parentElement.querySelector(".check-number");
+    const ring = el.closest(".item").querySelector(".check-number");
     ring.dataset.n ||= ring.textContent.trim();
     const done = kind === "done";
     if (ring.classList.contains("done") === done) return;
@@ -465,23 +527,52 @@
     setCheck("verticalStreamState", t(receiving ? "Receiving" : phase === "waiting" ? "Waiting for vertical stream" : "Not yet"), receiving ? "done" : "todo");
     $("copyVerticalKey").disabled = !s.vertical_publish_token;
     $("copyVerticalServer").disabled = !s.ingest_url;
+    text("verticalServer", s.ingest_url || t("Loading server…"));
     const gop = input?.connected ? input.gop_ms || 0 : 0;
-    setCheck("verticalKeyframesState", gop ? t("Every {seconds} s", { seconds: decimal.format(gop / 1000) }) : t("Not yet"), gop ? gop > 4000 ? "todo" : "done" : "idle");
+    setCheck("verticalKeyframesState", gop ? t("Every {seconds} s", { seconds: decimal.format(gop / 1000) }) : t("Waiting"), gop ? gop > KEYFRAME_MAX_MS ? "todo" : "done" : "idle");
     const verticalOutputs = (s.destinations || []).filter((d) => d.orientation === "vertical");
     setCheck("verticalOutputState", verticalOutputs.length ? verticalOutputs.map((d) => d.name).join(", ") : t("None"), verticalOutputs.length ? "done" : "todo");
     $("verticalOutputsLink").hidden = verticalOutputs.length > 0;
+    const ready = ["obsSceneState", "aitumState", "verticalStreamState", "verticalKeyframesState", "verticalOutputState"].filter(id => $(id).dataset.state === "done").length;
+    text("verticalSummary", ready === 5
+      ? t("Ready for {names}", { names: verticalOutputs.map((d) => d.name).join(", ") })
+      : t("{count} of 5 ready", { count: ready }));
+    if (!$("verticalMark").firstChild) $("verticalMark").append(icon("smartphone", true));
+    text("openVerticalGo", t(ready === 5 ? "Open" : "Set up"));
+  }
+  // A Setup step's button names what it does next; the first step still to do stands out.
+  function setStep(id, done, reached, start, again) {
+    $(id).classList.toggle("next", reached && !done);
+    text(id + "Go", t(done ? again : start));
+  }
+  const verticalDialog = $("verticalDialog"), sendDialog = $("sendDialog");
+  function openVertical() {
+    show("setup", false);
+    verticalDialog.showModal();
+  }
+  verticalDialog.addEventListener("close", () => $("openVertical").focus());
+  sendDialog.addEventListener("close", () => $("openSend").focus());
+  const renderedKeys = {};
+  // True when `parts` differ from the last call with this name.
+  function changedSince(name, parts) {
+    const key = JSON.stringify(parts);
+    if (renderedKeys[name] === key) return false;
+    renderedKeys[name] = key;
+    return true;
   }
   function renderInputs() {
     const rows = inputRows().filter(inputUsed);
     $("liveInputStates").hidden = state.view !== "live" || state.showSetup || !rows.length || !state.snap?.running;
+    // Rebuilt only when it reads differently, so a button keeps focus and a click across a refresh lands.
+    if (!changedSince("liveInputs", [document.documentElement.lang, rows.map(i => [i.orientation, i.connected, i.state, inputWaitText(i)])])) return;
     $("liveInputStates").replaceChildren(...rows.map(i => {
       const row = node("span", i.connected ? "" : "input-wait");
       row.append(node("strong", "", inputName(i.orientation) + " · "), document.createTextNode(t(i.connected ? "Connected" : i.state === "ending" ? ENDING_TEXT : inputWaitText(i))));
       if (i.orientation === "vertical" && !i.connected && i.state !== "ending") {
         const setup = node("button", "link primary-link", t("Set up"));
         setup.type = "button";
-        setup.addEventListener("click", () => show("setup"));
-        row.append(" · ", setup);
+        setup.addEventListener("click", openVertical);
+        row.append(setup);
       }
       return row;
     }));
@@ -496,58 +587,114 @@
     const key = JSON.stringify(summary);
     if (host.dataset.summaryKey === key) return;
     host.dataset.summaryKey = key;
-    const formatted = formatStreamSummary(summary);
-    const dismiss = button(id === "lastStreamHistory" ? t("Dismiss") : "×", id === "lastStreamHistory" ? "link" : "clear", async () => {
-      try {
-        await invoke("dismiss_last_stream");
-        state.lastStream = null;
-        for (const target of [$("lastStreamLive"), $("lastStreamHistory")]) {
-          target.dataset.summaryKey = "";
-          target.hidden = true;
-          target.replaceChildren();
-        }
-        $("lastStreamEmpty").hidden = false;
-        (state.view === "live" ? (!$("goLive").hidden ? $("goLive") : document.querySelector('nav [data-goto="live"]')) : $("tabLastStream")).focus();
-      } catch (error) { toast(errorText(error)); }
-    });
-    dismiss.setAttribute("aria-label", t("Dismiss last stream summary"));
+    const services = new Map((state.snap?.destinations || []).map((d) => [d.name, d.service]));
+    const formatted = formatStreamSummary(summary, (name) => services.get(name));
     if (id === "lastStreamLive") {
+      const dismiss = button("", "clear", () => void dismissLastStream());
+      dismiss.setAttribute("aria-label", t("Dismiss last stream summary"));
+      dismiss.append(icon("x"));
       const view = button(t("View"), "link", () => {
         renderLastStream("lastStreamHistory"); show("health"); selectHealth("tabLastStream"); $("tabLastStream").focus();
       });
       host.replaceChildren(node("span", "", formatted.brief), view, dismiss);
       return;
     }
-    const stats = node("div", "stats");
-    stats.setAttribute("role", "list");
-    for (const [index, [label, value]] of formatted.stats.entries()) {
-      const stat = node("div", "stat");
-      stat.setAttribute("role", "listitem");
-      const figure = node("span", "stat-value num", value);
-      if (index === 3 && formatted.problems) figure.classList.add("warn");
-      stat.append(node("span", "stat-label", label), figure);
-      stats.append(stat);
+    const lead = node("div", "ls-lead"), problems = button(formatted.problemText, "prob", () => $("lastStreamDialog").showModal());
+    problems.id = "openLastStream";
+    problems.setAttribute("aria-haspopup", "dialog");
+    problems.classList.toggle("warn", formatted.problems > 0);
+    lead.append(node("strong", "num", formatted.length), node("p", "ls-ended num", formatted.ended), problems);
+    const matrix = node("div", "matrix");
+    matrix.setAttribute("role", "table");
+    matrix.setAttribute("aria-label", t("Outputs"));
+    showMatrix(matrix, [t("Average"), t("Highest")], formatted.outputs.map((output) => ({
+      lead: tile(output.service), name: output.name, under: true, note: output.note, warn: output.problem,
+      cells: [output.average, output.highest].map((value) => node("span", value ? "big num" : "none", value || "–")),
+    })));
+    const sides = node("div", "sides");
+    sides.append(lead, matrix);
+    host.replaceChildren(sides, streamTimeline(formatted));
+    const facts = node("div", "ls-facts");
+    for (const { title, items, problem } of formatted.facts) {
+      const list = node("ul"), group = node("section", problem ? "problem" : "");
+      list.append(...items.map((item) => node("li", "", item)));
+      group.append(node("h3", "", title), list);
+      facts.append(group);
     }
-    const heading = node("h2", "last-stream-title", t("Details"));
-    const details = node("div", "list last-stream-lines");
-    details.tabIndex = 0;
-    details.setAttribute("role", "region");
-    details.setAttribute("aria-label", t("Last stream details"));
-    const rows = node("dl");
-    for (const [label, value, problem] of formatted.rows) {
-      const row = node("div", "item xs last-stream-row");
-      row.append(node("dt", "", label), node("dd", problem ? "grow warn" : "grow", value));
-      rows.append(row);
-    }
-    details.append(rows);
-    const actions = node("div", "last-stream-actions");
-    actions.append(button(t("Copy summary"), "link", () => void copy([
-      formatted.title, ...formatted.rows.map(([label, value]) => t("{label}: {value}", { label, value: value.replaceAll("\n", "; ") })),
-    ].join("\n"))), dismiss);
-    host.replaceChildren(stats, heading, details, actions);
+    $("lastStreamFacts").replaceChildren(facts, ...(formatted.partial ? [node("p", "row-note", t("Only counted while chat was connected"))] : []));
   }
-  async function refreshLastStream() {
-    if (lastStreamPending) return lastStreamPending;
+  // Names down the left, one column for each fact. A short note sits under the name, a long one has the whole width.
+  function showMatrix(host, columns, rows) {
+    const line = (...cells) => { const row = node("div", "matrix-row"); row.setAttribute("role", "row"); row.append(...cells); return row; };
+    const cell = (el, role = "cell") => { el.setAttribute("role", role); return el; };
+    const head = line(cell(node("span")), ...columns.map((column) => cell(node("span", "col", column), "columnheader")));
+    const next = [head, ...rows.map(({ lead, name, note, under, warn, cells }) => {
+      const who = cell(node("div", "who"), "rowheader"), title = node("b", "", name);
+      title.title = name;
+      const text = note ? node("p", warn ? "matrix-note warn" : "matrix-note", note) : "", names = node("div");
+      names.append(title, under ? text : "");
+      who.append(lead, names);
+      const row = line(who, ...cells.map((value) => cell(value)));
+      if (text && !under) row.append(cell(text));
+      return row;
+    })];
+    // An unchanged table is left alone, so selected text and a title under the pointer stay.
+    if (host.childElementCount !== next.length || next.some((row, index) => !row.isEqualNode(host.children[index]))) host.replaceChildren(...next);
+  }
+  async function dismissLastStream() {
+    try {
+      await invoke("dismiss_last_stream");
+      state.lastStream = null;
+      $("lastStreamDialog").close();
+      for (const target of [$("lastStreamLive"), $("lastStreamHistory")]) {
+        target.dataset.summaryKey = "";
+        target.hidden = true;
+        target.replaceChildren();
+      }
+      renderLastStreamActions();
+      $("lastStreamEmpty").hidden = false;
+      (state.view === "live" ? (!$("goLive").hidden ? $("goLive") : document.querySelector('nav [data-goto="live"]')) : $("tabLastStream")).focus();
+    } catch (error) { toast(errorText(error)); }
+  }
+  function copyLastStream() {
+    const { title, rows } = formatStreamSummary(state.lastStream);
+    void copy([title, ...rows.map(([label, value]) => t("{label}: {value}", { label, value: value.replaceAll("\n", "; ") }))].join("\n"));
+  }
+  // The page's buttons belong to its Last stream tab, once there is a stream to act on.
+  function renderLastStreamActions() {
+    $("lastStreamActions").hidden = $("healthLastStream").hidden || !state.lastStream;
+  }
+  // The delay along the stream, with each output's drops marked on it.
+  function streamTimeline({ delay, timeline, outputs }) {
+    const section = node("section", "tl"), head = node("div", "hd");
+    head.append(node("h2", "", t("Delay")), node("span", "num", delay));
+    section.append(head);
+    // Summaries saved before Mora recorded when things happened have no bar.
+    if (!timeline) return section;
+    const box = node("div", "tl-box"), marks = node("div", "tl-marks"), bar = node("div", "tl-bar num"), axis = node("div", "tl-ax num");
+    for (const part of [box, axis]) part.setAttribute("aria-hidden", "true");
+    for (const { ms, label } of timeline.delays) {
+      // A part too short for its label shows only its colour.
+      const part = node("i", label ? "" : "none", ms < timeline.length * .1 ? "" : label || t("Live"));
+      part.style.flexGrow = ms;
+      bar.append(part);
+    }
+    for (const { name, service, note, offAir } of outputs)
+      for (const [from] of offAir) {
+        const mark = node("i");
+        mark.append(tile(service));
+        mark.style.left = `${(from / timeline.length) * 100}%`;
+        mark.title = t("{label}: {value}", { label: name, value: note });
+        marks.append(mark);
+      }
+    axis.append(node("span", "", timeline.axis[0]), node("span", "", timeline.axis[1]));
+    box.append(marks, bar);
+    section.append(box, axis);
+    return section;
+  }
+  // `saved` is for the moment Mora saves one: a read already under way may be older than that.
+  async function refreshLastStream(saved = false) {
+    if (lastStreamPending) return saved ? lastStreamPending.then(() => refreshLastStream()) : lastStreamPending;
     lastStreamPending = invoke("last_stream").then((summary) => {
       if (JSON.stringify(state.lastStream) !== JSON.stringify(summary)) {
         state.lastStream = summary;
@@ -555,6 +702,7 @@
         $("lastStreamHistory").dataset.summaryKey = "";
         renderLastStream("lastStreamLive");
         renderLastStream("lastStreamHistory");
+        renderLastStreamActions();
       }
     }).catch(() => {}).finally(() => { lastStreamPending = null; });
     return lastStreamPending;
@@ -572,6 +720,8 @@
     chatTrigger = null,
     chatBusy = false,
     chatActionError = "";
+  // A new output first lists the platforms; choosing one opens its form.
+  let outputPicking = false;
   let tiktokManual = false, tiktokStatus = null, tiktokRead = null,
     tiktokOperation = null, tiktokCancelling = false, tiktokActionError = "", tiktokStatusError = "",
     gamePending = false, outputRevision = 0;
@@ -580,19 +730,21 @@
     chatTimer = null,
     chatRevision = 0,
     delayQueue = Promise.resolve(),
-    delayPending = 0,
     history = [];
   let dockBusy = false;
   let toastTimer,
     mainTimer,
     recording = null,
     restoreFocus = null;
-  const shortcuts = { add: "Ctrl+Alt+KeyD", p60: "", p120: "", remove: "Ctrl+Alt+KeyR", ahead10: "", ahead30: "" };
+  const shortcuts = { add: "", p60: "", p120: "", remove: "", ahead10: "", ahead30: "" };
   const shortcutIds = { add: "shortcutAdd", p60: "shortcutP60", p120: "shortcutP120", remove: "shortcutRemove", ahead10: "shortcutAhead10", ahead30: "shortcutAhead30" };
-  const shortcutNames = { add: "Apply 30 s delay", p60: "Apply 60 s delay", p120: "Apply 2 min delay", remove: "Back to live", ahead10: "Skip 10 s", ahead30: "Skip 30 s" };
+  const shortcutNames = { add: "Apply 30 s", p60: "Apply 60 s", p120: "Apply 2 min", remove: "Back to live", ahead10: "Skip 10 s", ahead30: "Skip 30 s" };
   const errorText = (error) => error?.fields && typeof error.message === "string" ? t(error.message, error.fields) :
     nativeMessage(typeof error === "string" ? error : typeof error?.message === "string" ? error.message : "The operation failed. Try again.");
   const toast = (message) => {
+    // A popover opened again goes above any pop-up; under one, its message would be dimmed.
+    if (document.querySelector("dialog[open]")) $("toast").hidePopover();
+    $("toast").showPopover();
     text("toast", message);
     $("toast").classList.add("show");
     clearTimeout(toastTimer);
@@ -641,8 +793,15 @@
   const namedOutputStates = {
     Off: "{name} is off", Failed: "{name} failed", Ending: "{name} is ending",
     Connect: "Connect {name}", Waiting: "{name} is waiting", Live: "{name} is live",
+    "Not responding": "{name} is not responding",
     Reconnecting: "{name} is reconnecting", Connecting: "{name} is connecting", Ready: "{name} is ready",
   };
+  // Down while the output is on: reconnecting, or connected with no video getting through.
+  // Above this, viewers wait too long for a picture: YouTube asks for 4 s at most, Twitch for 2 s.
+  const KEYFRAME_MAX_MS = 4000;
+  const outputDown = (d) => ["retrying", "stalled"].includes(d.state);
+  // One rule for the amber mark, wherever an output shows.
+  const needsAttention = (d) => d.enabled && Boolean(d.error || outputDown(d));
   function outputState(d) {
     if (!d.enabled) return "Off";
     if (d.tiktok && d.error) return "Failed";
@@ -651,8 +810,8 @@
     // Before a broadcast the input line already says it waits for OBS; the output is ready.
     if (state.snap?.broadcasting && inputWaiting(d)) return "Waiting";
     if (d.state === "live") return "Live";
-    if (d.state === "retrying" || d.state === "reconnecting")
-      return "Reconnecting";
+    if (d.state === "stalled") return "Not responding";
+    if (d.state === "retrying") return "Reconnecting";
     if (d.state === "connecting") return "Connecting";
     if (d.error) return "Failed";
     return "Ready";
@@ -680,13 +839,13 @@
   }
   function outputProblem(d, place = "row") {
     if (!d.enabled) return "";
-    const retrying = !d.key_rejected && ["retrying", "reconnecting"].includes(d.state);
+    if (d.state === "stalled" && !d.error) return t("No video is getting through");
+    const retrying = !d.key_rejected && outputDown(d);
     return [outputError(d, place), retrying ? t("Retrying automatically.") : ""].filter(Boolean).join(" ");
   }
   function hasReader() {
-    return state.providers.some(
-      (p) => p.state === "connecting" || p.state === "connected" || (p.source === "tiktok" && p.state === "waiting"),
-    );
+    // Waiting, ended and refused chats keep trying, so their status can change by itself.
+    return state.providers.some((p) => !["disconnected", "disabled"].includes(p.state));
   }
   function configured(p) {
     return Boolean(p?.channel || (p && p.state !== "disconnected"));
@@ -710,16 +869,12 @@
     state.showSetup = view === "setup";
     if (view === "setup") {
       view = "live";
-      void refreshAitum(true);
+      void refreshAitum();
     }
-    if (view === "settings" && !$("settingsFlag").hidden) selectSettings("settingsTabAbout");
+    stopRecording();
     state.view = view;
     if (view !== "outputs") { $("tiktokToken").value = ""; $("tiktokTokenFallback").open = false; }
-    preview.setActive(view === "chat" && !$("chatMessagesPanel").hidden);
-    if (view !== "chat")
-      $("chatEditor")
-        .getAnimations()
-        .forEach((animation) => animation.cancel());
+    for (const sample of previews) sample.setActive(view === "chat" && !$("chatFiltersPanel").hidden);
     document
       .querySelectorAll(".view")
       .forEach((el) => {
@@ -778,23 +933,18 @@
         ? "End the broadcast now without the last delayed seconds"
         : "Stop Mora"),
     );
-    $("topDelay").hidden = !airing || state.view === "live";
+    $("topDelay").hidden = !airing || (state.view === "live" && !state.showSetup);
     text("topDelay", "· " + Math.round((s.delay_ms || 0) / 1000) + " s");
-    $("outputsFlag").hidden = !(s.destinations || []).some(
-      (d) =>
-        d.enabled &&
-        (d.error || ["retrying", "reconnecting"].includes(d.state)),
-    );
+    $("outputsFlag").hidden = !(s.destinations || []).some(needsAttention);
     $("chatFlag").hidden = !state.providers.some((p) =>
       ["error", "paused"].includes(p.state),
     );
     $("healthFlag").hidden =
-      !s.error && !(s.input_bytes_per_sec > state.rateWarnBytes) && !s.forced_cuts &&
+      !s.error && !inputRows().some((i) => i.error) && !(s.input_bytes_per_sec > state.rateWarnBytes) && !s.forced_cuts && s.lowered_to_ms == null &&
       !s.timing_resets && !s.dropped_total && !s.catch_up_skips_total;
     const noUpdate = state.update.phase !== "deferred" && state.update.phase !== "error";
-    $("settingsFlag").hidden = noUpdate;
-    // About sits in a hidden view most of the time: write it only when it changes.
-    if ($("aboutFlag").hidden !== noUpdate) $("aboutFlag").hidden = noUpdate;
+    // Written only on a change: this runs every second while Settings may be hidden.
+    for (const flag of [$("settingsFlag"), $("aboutFlag")]) if (flag.hidden !== noUpdate) flag.hidden = noUpdate;
   }
   function observedChecks() {
     const s = state.snap || {},
@@ -809,7 +959,7 @@
     for (const [label, gop] of gops)
       checks.push({
         message: label + t("Keyframes every {seconds} s", { seconds: decimal.format(gop / 1000) }),
-        kind: gop > 4000 ? "warn" : "observed",
+        kind: gop > KEYFRAME_MAX_MS ? "warn" : "observed",
       });
     if (s.input_bytes_per_sec > 0)
       checks.push({
@@ -817,6 +967,60 @@
         kind: s.input_bytes_per_sec > state.rateWarnBytes ? "warn" : "observed",
       });
     return checks;
+  }
+  // Set up OBS for me: what OBS's own profile holds, read when the pop-up opens. OBS keeps its
+  // settings in memory, so Mora only writes them while OBS is closed.
+  let obsAuto = { state: "checking" }, obsAutoCheck = 0;
+  function renderObsAuto() {
+    $("obsAuto").hidden = state.encoder === "slobs";
+    const { state: step, profile, error } = obsAuto;
+    text("obsAutoState", step === "checking" ? t("Checking…")
+      : step === "busy" ? t("Setting up OBS…")
+      : step === "current" ? t("OBS profile “{profile}” already sends to Mora", { profile })
+      : step === "missing" ? t("Replaces the streaming service in OBS profile “{profile}”. The old one and its stream key stay in a backup file there.", { profile })
+      : step === "open" ? t("Close OBS, then select Set up again.")
+      : step === "done" ? t("Done. Open OBS and start streaming.")
+      : step === "error" ? error : "");
+    $("obsAutoRun").hidden = step === "current" || step === "done";
+    $("obsAutoRun").disabled = step === "checking" || step === "busy" || !state.snap?.publish_token;
+  }
+  // Only the newest check answers, and never over a set-up in progress.
+  async function checkObsAuto() {
+    if (obsAuto.state === "busy") return;
+    const check = ++obsAutoCheck;
+    obsAuto = { state: "checking" };
+    renderObsAuto();
+    let found;
+    try {
+      const { current, profile } = await invoke("obs_stream_status");
+      found = { state: current ? "current" : "missing", profile };
+    } catch (error) { found = { state: "error", error: errorText(error) }; }
+    if (check !== obsAutoCheck) return;
+    obsAuto = found;
+    renderObsAuto();
+  }
+  async function setUpObs() {
+    obsAutoCheck++;
+    obsAuto = { state: "busy" };
+    renderObsAuto();
+    try {
+      const result = await invoke("obs_stream_set_up");
+      obsAuto = { state: result === "obs_open" ? "open" : "done" };
+    } catch (error) { obsAuto = { state: "error", error: errorText(error) }; }
+    renderObsAuto();
+    if ($("obsAutoRun").hidden) focusField($("sendDialog").querySelector("[data-close]"));
+  }
+  // Setup's picture: OBS, the delay Mora holds, and where the stream goes.
+  function renderSetupPath(outputs, receiving, on) {
+    $("setupPath").dataset.live = String(on);
+    if (!$("pathObsBox").firstChild) $("pathObsBox").append(icon("monitor", true));
+    $("pathObsBox").classList.toggle("waiting", !receiving);
+    $("pathObsBox").classList.toggle("ok", receiving);
+    $("pathTiles").classList.toggle("ok", outputs.length > 0);
+    if (!changedSince("pathOutputs", outputs.map((d) => d.service))) return;
+    // The platforms not in use yet stand beside them in grey: Mora streams to several at once.
+    const more = chatSources.filter((service) => !outputs.some((d) => d.service === service)).slice(0, Math.max(0, 4 - outputs.length));
+    $("pathTiles").replaceChildren(...outputs.map((d) => tile(d.service)), ...more.map((service) => { const unused = tile(service); unused.classList.add("unused"); return unused; }));
   }
   let publishShown = false, readyError = "";
   function renderLive() {
@@ -832,6 +1036,7 @@
     $("liveSummary").hidden = first;
     const encoder = state.encoder === "slobs" ? "Streamlabs" : "OBS";
     text("setupPointTitle", t("Send {encoder} to Mora", { encoder }));
+    text("sendTitle", t("Send {encoder} to Mora", { encoder }));
     text(
       "encoderPath",
       t(state.encoder === "slobs"
@@ -846,45 +1051,46 @@
           String(el.dataset.encoder === state.encoder),
         ),
       );
+    renderObsAuto();
     text("ingestUrl", s.ingest_url || t("Loading server…"));
     // The key stays masked on a page streamers often capture; Copy always copies the real key.
     text("publishToken", s.publish_token ? (publishShown ? s.publish_token : "•".repeat(16)) : t("Loading key…"));
     $("showPublish").disabled = !s.publish_token;
     $("showPublish").setAttribute("aria-pressed", String(publishShown));
     text("showPublish", t(publishShown ? "Hide" : "Show"));
-    renderAitum(); renderInputs(); renderObsConnection();
+    // The OBS row first: the vertical count reads its state.
+    renderObsConnection(); renderAitum(); renderInputs();
     $("copyServer").disabled = !s.ingest_url;
     $("copyPublish").disabled = !s.publish_token;
     const enabled = (s.destinations || []).filter((d) => d.enabled);
-    text("setupOutputs", t(enabled.length ? "Outputs" : "Add an output"));
-    $("setupOutputs").classList.toggle("primary-link", !enabled.length);
-    $("setupOutputNames").hidden = !enabled.length;
-    text("setupOutputNames", enabled.map((d) => d.name).join(", "));
-    // A step's ring turns into a check once Mora has seen it done.
+    text("setupOutputNames", enabled.length ? enabled.map((d) => d.name).join(", ") : t("No outputs yet"));
     const landscape = inputRows().find((i) => i.orientation === "landscape");
-    const done = [Boolean(landscape?.connected || on), enabled.length > 0,
-      on && !observedChecks().some((check) => check.kind === "warn")];
-    document.querySelectorAll("#setupPanel .step-number").forEach((ring, index) => {
-      if (ring.classList.contains("done") === done[index]) return;
-      ring.classList.toggle("done", done[index]);
-      ring.replaceChildren(done[index] ? icon("check") : String(index + 1));
-    });
-    text("setupStartTitle", t("Check {encoder} settings", { encoder }));
+    const receiving = Boolean(landscape?.connected || on);
+    const warned = observedChecks().some((check) => check.kind === "warn");
+    renderSetupPath(enabled, receiving, on);
+    setStep("openSend", receiving, true, "Set up", "Open");
+    setStep("setupOutputs", enabled.length > 0, receiving, "Choose", "Add or change");
+    const chats = chatSources.filter((source) => configured(state.providers?.find((p) => p.source === source)));
+    text("setupChatNames", chats.length ? number(chats.length) : t("Not set up"));
+    $("setupChat").title = chats.map((source) => labels[source]).join(", ");
+    text("setupSendSub", t(receiving ? "Receiving from {encoder}" : "Not receiving yet", { encoder }));
+    text("setupCheckState", t(warned ? "Change in {encoder}" : receiving ? "All good" : "Waiting for {encoder}", { encoder }));
+    $("setupCheckState").classList.toggle("warn", warned);
+    for (const title of [$("openObsSettings").firstElementChild, $("obsSettingsTitle")]) title.textContent = t("{encoder} settings", { encoder });
     // The targets show until Mora measures the landscape stream, then the measured values.
     const landscapeGop = landscape?.connected ? landscape.gop_ms || 0 : 0;
     const checks = [
       landscapeGop
-        ? [t("Keyframes {seconds} s", { seconds: decimal.format(landscapeGop / 1000) }), landscapeGop > 4000 ? "warn" : "observed"]
-        : [t("Keyframes 2 s"), "target"],
+        ? [t("Keyframe interval {seconds} s", { seconds: decimal.format(landscapeGop / 1000) }), landscapeGop > KEYFRAME_MAX_MS ? "warn" : "observed"]
+        : [t("Keyframe interval 2 s"), "target"],
       s.input_bytes_per_sec > 0
         ? [t("{rate} kbps", { rate: kbps(s.input_bytes_per_sec) }), s.input_bytes_per_sec > state.rateWarnBytes ? "warn" : "observed"]
         : [t("CBR"), "target"],
       [t("H.264 + AAC"), landscape?.connected ? "observed" : "target"],
+      ...(landscape?.connected ? [] : [[t("Enhanced Broadcasting off"), "target"]]),
     ];
     $("setupChecks").replaceChildren(...checks.map(([message, kind]) => node("li", kind, message)));
-    text("encoderOutput", t("Enhanced Broadcasting off"));
-    $("encoderOutput").hidden = Boolean(landscape?.connected);
-    // A relay error, or Mora failing to start, shows under step 3 until it clears.
+    // A relay error, or Mora failing to start, shows under the steps until it clears.
     if (s.running) readyError = "";
     const setupProblem = s.error ? nativeMessage(s.error) : readyError;
     $("setupStatus").hidden = !setupProblem;
@@ -909,52 +1115,63 @@
     else if (s.conn === "starting")
       sentence = t("Viewers see nothing yet. Your stream starts in {start} s, {target} seconds behind.", { start: seconds(s.starting_in_ms), target });
     else if (on && s.output_started) {
-      sentence = t("Viewers are {delay} seconds behind.", { delay: actual });
+      sentence = t("Viewers are {delay} seconds behind", { delay: actual });
       if (target - actual > 2) {
         const wait = seconds((s.target_ms || 0) - (s.reachable_ms || 0));
         sentence +=
           wait > 2
-            ? " " + t("Reaching {target} s in {wait} s.", { target, wait })
-            : " " + t("Moving to {target} s.", { target });
+            ? ". " + t("Delay reaches {target} s in {wait} s.", { target, wait })
+            : ". " + t("Delay moving to {target} s.", { target });
       }
     } else
       sentence =
         effective === 0
           ? t("Starts with no delay")
-          : t("Viewers will be {delay} seconds behind.", { delay: target });
+          : t("Viewers will be {delay} seconds behind", { delay: target });
+    // The ending says how much is left, not the last delay change.
+    if (ending()) state.change = null;
     if (state.change && Date.now() - state.change.at < 10000)
       sentence = state.change.message;
     text("delaySentence", sentence);
-    $("undoDelay").hidden = state.undo === null;
+    $("undoDelay").hidden = state.undo === null || locked;
     const rate = Number(s.input_bytes_per_sec) || 0,
       limited = s.running && cap() < state.max;
     text(
       "delayLimit",
-      limited
-        ? t("Limited to {seconds} s. Your stream is {rate} kbps; set your bitrate to 8,000 kbps.", { seconds: cap(), rate: kbps(rate) })
+      s.lowered_to_ms != null && !ending()
+        ? t("Your bitrate was too high for {seconds} s, so Mora lowered it. Set your bitrate to 8,000 kbps. Your next stream starts at {seconds} s.", { seconds: Math.round(s.chosen_ms / 1000) })
+        : limited
+        ? t("Delay limited to {seconds} s because your stream is {rate} kbps. Set your bitrate to 8,000 kbps for longer delays.", { seconds: cap(), rate: kbps(rate) })
         : rate > state.rateWarnBytes
-          ? t("Up to {seconds} s. Your stream is {rate} kbps, above Twitch's 8,500 kbps limit. Set 8,000 kbps.", { seconds: cap(), rate: kbps(rate) })
+          ? t("Delay up to {seconds} s. Your stream is {rate} kbps, above Twitch's 8,500 kbps limit. Set your bitrate to 8,000 kbps.", { seconds: cap(), rate: kbps(rate) })
           // Whole minutes read like the presets and the Longest delay choice ("2 min").
           : cap() % 60 === 0 ? t("Up to {minutes} min", { minutes: cap() / 60 }) : t("Up to {delay} s", { delay: cap() }),
     );
-    $("delayLimit").classList.toggle("warn", limited || rate > state.rateWarnBytes);
+    $("delayLimit").classList.toggle("warn", limited || s.lowered_to_ms != null || rate > state.rateWarnBytes);
+    // While Mora is off the plain limit is one line too many under the delay; a warning still shows.
+    $("delayLimit").hidden = !s.running && !on && !(limited || rate > state.rateWarnBytes);
     const problem =
       s.error || (inputRows().some(i => i.error) ? "An input needs attention. Open Health for recovery." : "") ||
-      (!enabled.length ? "Add and switch on an output to go live." : "");
+      (!enabled.length && s.destinations?.length ? "Add and switch on an output to go live" : "");
     text("liveProblem", t(problem));
     $("liveProblem").hidden = !problem;
+    // With no output at all, Setup is the way in.
+    const fresh = Boolean(state.snap) && !(s.destinations || []).length;
+    $("firstSetup").hidden = !fresh;
+    $("liveSummary").hidden = first || fresh;
     // OBS starts the broadcast; Mora only needs to be listening. The button exists solely to
     // turn Mora back on after Stop or a failed start, and says exactly that.
     const off = !on && !s.running && enabled.length > 0;
     $("goLive").hidden = !off;
     $("goLive").disabled = state.update.blocking;
-    const hint = on || problem ? "" : off ? "Mora is off. Start it, then start streaming in OBS."
-      : s.running ? "Start streaming in OBS to go live." : "";
+    const hint = on || problem ? "" : off ? "Start Mora, then start streaming in OBS"
+      : s.running ? "Start streaming in OBS to go live" : "";
     text("liveHint", t(hint));
     $("liveHint").hidden = !hint;
     $("lastStreamLive").hidden = first || on || !state.lastStream;
     if (!first && !on) renderLastStream("lastStreamLive");
-    $("summaryOutputs").replaceChildren(
+    if (changedSince("liveOutputs", [document.documentElement.lang, enabled.map((d) => [d.id, d.name, outputState(d), needsAttention(d)])]))
+      $("summaryOutputs").replaceChildren(
       ...(enabled.length
         ? enabled.map((d) => {
             const b = button(
@@ -964,7 +1181,7 @@
             );
             const dot = node(
               "span",
-              "dot" + (d.error || d.state === "retrying" ? " warning" : ""),
+              "dot" + (needsAttention(d) ? " warning" : ""),
             );
             dot.dataset.state = outputState(d).toLowerCase();
             dot.setAttribute("aria-hidden", "true");
@@ -983,12 +1200,13 @@
     $("summaryUpdate").hidden = state.update.phase !== "deferred";
   }
   async function applyDelay(value, isUndo = false, relative = false) {
-    delayPending++;
     delayQueue = delayQueue
       .catch(() => {})
       .then(async () => {
         if (state.update.blocking) return;
         await refresh();
+        // OBS has stopped: a change now would only cut off the ending viewers are still getting.
+        if (ending()) return;
         const before = applied(),
           n = Math.max(
             0,
@@ -999,13 +1217,12 @@
           );
         if (n > 0) {
           await invoke("set_target", { secs: n });
-          state.selected = n;
         }
         const shown = Math.max(0, Math.round((state.snap?.delay_ms || 0) / 1000));
         if (state.snap?.running) await invoke("set_delay", { secs: n });
         else state.preview = n;
         await savePreferences({ startDelay: n });
-        await refresh();
+        await refresh(true);
         const after = applied();
         if (after !== before) {
           state.undo = isUndo ? null : before;
@@ -1014,10 +1231,10 @@
             message: changeMessage(shown, after),
           };
         }
+        return true;
       })
-      .catch((e) => toast(errorText(e)))
+      .catch((e) => { toast(errorText(e)); return false; })
       .finally(() => {
-        delayPending--;
         renderLive();
       });
     return delayQueue;
@@ -1029,16 +1246,16 @@
     const target = Math.round(after);
     if (!s.broadcasting || !s.output_started)
       return after === 0
-        ? t("Viewers will see you live.")
-        : t("Viewers will be {delay} seconds behind.", { delay: target });
-    if (after < shown) return t("Viewers skipped {seconds} s.", { seconds: shown - target });
+        ? t("Viewers will see you live")
+        : t("Viewers will be {delay} seconds behind", { delay: target });
+    if (after < shown) return t("Viewers skipped {seconds} s", { seconds: shown - target });
     if (after > shown) {
       const wait = seconds((s.target_ms || 0) - (s.reachable_ms || 0));
       return wait > 2
-        ? t("Reaching {target} s in {wait} s. Viewers will then see the last {seconds} s again.", { target, wait, seconds: target - shown })
-        : t("Replaying the last {seconds} s to viewers.", { seconds: target - shown });
+        ? t("Delay reaches {target} s in {wait} s. Viewers will then see the last {seconds} s again.", { target, wait, seconds: target - shown })
+        : t("Replaying the last {seconds} s to viewers", { seconds: target - shown });
     }
-    return t("Viewers are {delay} seconds behind.", { delay: shown });
+    return t("Viewers are {delay} seconds behind", { delay: shown });
   }
   let readyPromise = null;
   async function ensureReady() {
@@ -1054,11 +1271,14 @@
     const wanted = state.preview;
     // Start with the delay already set, so a publish that arrives first is held for it.
     await invoke("start_saved", { maxDelay: state.max, delay: wanted });
+    state.stopped = false;
     if (wanted > 0) await invoke("set_delay", { secs: wanted });
-    await refresh();
+    await refresh(true);
   }
-  async function refresh() {
-    if (mainPromise) return mainPromise;
+  // `force` is for after a write: a read already in flight may have started before it.
+  async function refresh(force = false) {
+    if (mainPromise && !force) return mainPromise;
+    if (mainPromise) { await mainPromise; return refresh(); }
     mainPromise = (async () => {
       const obs = state.showSetup
         ? invoke("obs_scene_status").then(value => { state.obs = value; renderObsConnection(); })
@@ -1070,16 +1290,17 @@
         const s = await invoke("get_state");
         const previous = state.snap;
         state.snap = s;
-        if (!s.broadcasting && (!previous || previous.broadcasting)) void refreshLastStream();
+        if (!previous) void refreshLastStream();
         const verticalConnected = snapshot => snapshot?.inputs?.some(input => input.orientation === "vertical" && input.connected);
         if (!previous || (verticalConnected(s) && !verticalConnected(previous))) void refreshAitum();
-        state.selected = Number(s.target_setting_secs) || state.selected;
         if (s.broadcasting) {
           if (!state.seen) void savePreferences({ setupSeen: true });
           state.seen = true;
         }
-        if (s.running) state.preview = Math.max(0, (s.target_ms || 0) / 1000);
+        // The chosen delay, not one lowered by the bitrate: Start uses this for the next stream.
+        if (s.running) state.preview = Math.max(0, (s.chosen_ms || 0) / 1000);
         render();
+        renderStop();
         followCloseAfterDrain();
         maybeShowReleaseNotes();
       } finally { await Promise.all([obs, tiktok]); }
@@ -1093,14 +1314,27 @@
       });
     return mainPromise;
   }
+  // Every enabled output uploads its own copy of its video: at the measured bitrate while OBS
+  // sends it, at the recommended maximum before that, plus 5% for RTMP and TCP.
+  const PLANNED_BYTES = 1_000_000;
+  function uploadMbps(rows) {
+    const bytes = rows.filter((d) => d.enabled).reduce((sum, d) => {
+      const input = inputRows().find((i) => i.orientation === (d.orientation || "landscape"));
+      return sum + ((input?.connected && input.input_bytes_per_sec) || PLANNED_BYTES);
+    }, 0);
+    return Math.ceil(bytes * 8 * 1.05 / 1e6);
+  }
   function renderOutputs() {
     if (state.view !== "outputs") return;
     const rows = state.snap?.destinations || [];
+    const upload = uploadMbps(rows);
+    $("uploadNeed").hidden = !upload;
+    text("uploadNeed", upload ? t("Needs about {mbps} Mbps upload", { mbps: number(upload) }) : "");
     const removed = editingRemovedOutput();
     $("outputEditor").setAttribute("aria-busy", String(outputBusy));
-    for (const id of ["cancelOutput", "removeOutput", "confirmOutputRemove"])
+    for (const id of ["cancelOutput", "removeOutput"])
       $(id).disabled = outputBusy;
-    for (const id of ["saveOutput", "keepOutput", "outputOrientation", "outputServer", "outputRegion", "tiktokAutomatic", "tiktokManual"])
+    for (const id of ["saveOutput", "outputOrientation", "outputServer", "outputRegion", "tiktokAutomatic", "tiktokManual"])
       $(id).disabled = outputBusy || removed;
     $("outputName").disabled = outputBusy || removed;
     $("outputKey").disabled = outputBusy || removed || managedEditor();
@@ -1119,17 +1353,25 @@
         row.dataset.id = d.id;
         const toggle = button("", "switch", () => toggleOutput(d.id));
         toggle.setAttribute("role", "switch");
-        const info = node("div", "grow output-copy");
-        info.append(
-          node("h2", "row-title output-name"),
-          node("p", "sub mono output-host"),
-          node("p", "sub output-lock"),
-          node("p", "sub output-error warn"),
-        );
-        const status = node("span", "output-status");
-        const secure = button("Use RTMPS", "output-rtmps", () => useRtmps(d.id));
+        const info = node("div", "grow"), line = node("p", "card-line");
+        const account = node("span", "output-account");
+        account.translate = false;
+        line.append(node("span", "output-status"), node("span", "output-plain warn", t("Not encrypted")), node("span", "output-orientation"), account, node("span", "output-lock", t("Locked on air")));
+        info.append(node("h2", "row-title output-label"), line);
+        const secure = button(t("Use RTMPS"), "link output-rtmps", () => useRtmps(d.id));
+        // Its platform's chat names the channel the viewers dock counts.
+        const chat = button(t("Add chat"), "link output-chat", () => openChat(row.dataset.service, chat));
+        chat.setAttribute("aria-haspopup", "dialog");
+        // TikTok makes a new server and key for each LIVE.
+        const key = button(t("New key"), "link output-key", () => openOutput(d.id, key, true));
+        key.setAttribute("aria-haspopup", "dialog");
         const edit = button("Edit", "link output-edit", () => openOutput(d.id, edit));
-        row.append(tile(d.service), info, status, secure, edit, toggle);
+        edit.setAttribute("aria-haspopup", "dialog");
+        // Every card is the same two lines; only a problem adds words under them.
+        const more = node("div", "card-more"), offers = node("div", "card-offers");
+        more.append(node("p", "sub output-error warn"));
+        offers.append(secure, chat, key);
+        row.append(tile(d.service), info, offers, edit, toggle, more);
         outputNodes.set(d.id, row);
         $("outputList").append(row);
         reveal(row);
@@ -1141,49 +1383,52 @@
       if ((identity.dataset.platform || "") !== platform) identity.replaceWith(tile(d.service));
       row.setAttribute("role", "group");
       row.setAttribute("aria-label", t("{name} output", { name: d.name }));
-      const managed = managedEditor();
-      row.hidden = managed && (rows.length >= 4 || $("tiktokTokenFallback").open) && d.id !== outputEditing;
       toggle.setAttribute("aria-checked", String(d.enabled));
       toggle.setAttribute("aria-label", t("Send to {name}", { name: d.name }));
       const locked = Boolean(d.tiktok && state.snap?.broadcasting);
       toggle.disabled = outputBusy || locked;
       const reason = row.querySelector(".output-lock");
-      reason.id = "output-lock-" + d.id;
       reason.hidden = !locked;
-      reason.textContent = locked ? t("To edit TikTok, stop streaming and let the delay finish.") : "";
+      reason.title = toggle.title = locked ? t("To edit TikTok, stop streaming and let the delay finish.") : "";
       const problem = row.querySelector(".output-error");
-      const waiting = outputState(d) === "Waiting"
-        ? t(d.orientation === "vertical" ? "Waiting for vertical input" : "Waiting for landscape input") : "";
-      const detail = outputProblem(d) || waiting;
+      const detail = outputProblem(d);
       problem.hidden = !detail;
-      // While it waits for its video, the reason takes the host line's place (the row keeps its height).
-      row.querySelector(".output-host").hidden = Boolean(waiting) && !outputProblem(d);
       if (problem.textContent !== detail) problem.textContent = detail;
-      if (locked) toggle.setAttribute("aria-describedby", reason.id);
-      else toggle.removeAttribute("aria-describedby");
-      const title = row.querySelector(".output-name");
-      title.replaceChildren(node("span", "output-label", d.name));
-      if (outputEditing !== d.id) title.append(" ", node("span", "output-orientation", inputName(d.orientation)));
-      row.querySelector(".output-name").title = d.name;
+      row.toggleAttribute("data-off", !d.enabled);
+      const title = row.querySelector(".output-label");
+      if (title.textContent !== d.name) title.textContent = title.title = d.name;
+      row.querySelector(".output-orientation").textContent = inputName(d.orientation);
       const upgradable = d.encrypted === false && ["twitch", "kick"].includes(d.service);
-      row.querySelector(".output-host").classList.toggle("mono", !d.tiktok);
-      row.querySelector(".output-host").textContent = d.tiktok
-        ? (tiktokStatus?.username ? "@" + tiktokStatus.username : "Streamlabs") + (tiktokStatus?.encrypted === false ? t(" · not encrypted") : "")
-        : d.host + (d.encrypted === false ? t(" · not encrypted") : "");
-      row.querySelector(".output-host").title = d.encrypted === false
-        ? t("{host}: plain RTMP sends the stream key unencrypted.", { host: d.host })
-        : d.host;
+      const account = row.querySelector(".output-account"), plain = row.querySelector(".output-plain");
+      account.textContent = account.title = !d.tiktok ? "" : tiktokStatus?.username ? "@" + tiktokStatus.username : "Streamlabs";
+      account.hidden = !d.tiktok;
+      // Use RTMPS already says it where that is the way out.
+      plain.hidden = upgradable || !(d.encrypted === false || (d.tiktok && tiktokStatus?.encrypted === false));
+      plain.title = d.host ? t("{host}: plain RTMP sends the stream key unencrypted.", { host: d.host }) : "";
       const secure = row.querySelector(".output-rtmps");
-      secure.hidden = !upgradable || outputEditing === d.id;
+      secure.hidden = !upgradable;
       secure.disabled = outputBusy;
+      secure.title = plain.title;
       secure.setAttribute("aria-label", t("Encrypt {name} with RTMPS", { name: d.name }));
+      const chat = row.querySelector(".output-chat");
+      row.dataset.service = d.service;
+      chat.hidden = !chatSources.includes(d.service) || configured(state.providers.find((p) => p.source === d.service));
+      chat.disabled = outputBusy || chatBusy;
+      chat.setAttribute("aria-label", t("Add {provider} chat", { provider: labels[d.service] || d.name }));
+      const key = row.querySelector(".output-key");
+      key.hidden = d.service !== "tiktok" || Boolean(d.tiktok) || Boolean(d.key_rejected);
+      key.disabled = outputBusy;
+      key.setAttribute("aria-label", t("Paste a new key for {name}", { name: d.name }));
+      row.querySelector(".card-offers").hidden = [secure, chat, key].every((offer) => offer.hidden);
+      row.querySelector(".card-more").hidden = !detail;
       const status = row.querySelector(".output-status");
       const nextStatus = outputState(d);
       const changedStatus = status.dataset.state && status.dataset.state !== nextStatus.toLowerCase();
       status.textContent = t(nextStatus);
       status.dataset.state = nextStatus.toLowerCase();
       if (changedStatus) reveal(status, 0);
-      status.title = d.error ? outputError(d, "row") : "";
+      status.title = d.error ? outputError(d, "row") : nextStatus === "Waiting"
+        ? t(d.orientation === "vertical" ? "Waiting for vertical input" : "Waiting for landscape input") : "";
       edit.textContent = t(d.key_rejected ? "Fix key" : "Edit");
       edit.setAttribute("aria-label", edit.textContent + " " + d.name);
       status.setAttribute(
@@ -1192,21 +1437,14 @@
       );
       status.classList.toggle(
         "warn",
-        Boolean(d.error) || ["retrying", "reconnecting"].includes(d.state),
+        needsAttention(d),
       );
-      edit.hidden = outputEditing === d.id;
       edit.disabled = outputBusy;
-      edit.setAttribute(
-        "aria-expanded",
-        String(outputEditing === d.id),
-      );
     }
-    // Rows keep the shared 52 px rhythm; only an open editor beside five or more rows
-    // tightens them so the fixed window never scrolls (Add output with five did at 900x720).
-    $("view-outputs").classList.toggle("compact", rows.length >= 5 && outputEditing !== null);
     $("addOutput").disabled = rows.length >= 8 || outputBusy;
     $("outputCap").hidden = rows.length < 8;
-    $("outputAddRow").hidden = outputEditing === "new" || managedEditor();
+    $("outputsEmpty").hidden = !state.snap || rows.length > 0;
+    renderOutputHead();
     renderTikTok();
   }
   // Builds without TikTok through Streamlabs offer only the stream-key method.
@@ -1216,9 +1454,29 @@
   const verticalReady = () =>
     inputRows().some((i) => i.orientation === "vertical" && i.connected) ||
     ["detected", "waiting", "setup"].includes(state.aitum?.state);
+  const outputDialog = $("outputDialog");
+  // The pop-up's head names what it edits: the platform of a new output, or an existing one's name and host.
+  function renderOutputHead() {
+    if (outputEditing === null) return;
+    const d = (state.snap?.destinations || []).find((d) => d.id === outputEditing);
+    const holder = $("outputDialogTile"), service = d?.service || (outputPicking ? "" : outputService);
+    holder.hidden = !service;
+    if (service && holder.dataset.service !== service) {
+      holder.replaceChildren(tile(service));
+      holder.dataset.service = service;
+    }
+    $("outputBack").hidden = Boolean(d) || outputPicking;
+    outputDialog.classList.toggle("picking", outputPicking);
+    text("outputEditorTitle", d ? d.name : outputPicking ? t("Add output") : labels[outputService] || t("Custom"));
+    const host = d ? (d.tiktok ? (tiktokStatus?.username ? "@" + tiktokStatus.username : "Streamlabs") : d.host) : outputPicking ? "" : t("New output");
+    $("outputDialogSub").hidden = !host;
+    text("outputDialogSub", host);
+    text("saveOutput", t(d ? "Save" : "Add"));
+    $("saveOutput").hidden = outputPicking;
+  }
   function renderVerticalHint() {
     $("verticalHint").hidden =
-      $("outputEditor").hidden || $("outputOrientation").value !== "vertical" || verticalReady();
+      !outputDialog.open || $("outputOrientation").value !== "vertical" || verticalReady();
   }
   function managedEditor() {
     return outputEditing !== null && outputService === "tiktok" && !tiktokManual;
@@ -1226,8 +1484,9 @@
   function editingRemovedOutput() {
     return outputEditing !== null && outputEditing !== "new" && !state.snap?.destinations.some(d => d.id === outputEditing);
   }
-  function refreshTikTok() {
-    if (tiktokRead) return tiktokRead;
+  function refreshTikTok(force = false) {
+    // A read already under way may have started before the change that asks for this one.
+    if (tiktokRead) return force ? tiktokRead.then(() => refreshTikTok()) : tiktokRead;
     tiktokRead = invoke("tiktok_status").then(value => {
       tiktokStatus = value; tiktokStatusError = "";
     }).catch(error => { tiktokStatusError = errorText(error); })
@@ -1253,9 +1512,7 @@
     $("tiktokConnect").disabled = pending || outputBusy || Boolean(active && !user);
     $("tiktokConnect").setAttribute("aria-busy", String(pending));
     // Until Streamlabs is connected, Connect is the step that matters; Save waits behind it.
-    $("tiktokConnect").classList.toggle("external-link", Boolean(user));
-    $("tiktokConnect").classList.toggle("btn", !user);
-    $("tiktokConnect").classList.toggle("primary", !user);
+    $("tiktokConnect").classList.toggle("primary-link", !user);
     $("saveOutput").classList.toggle("primary", Boolean(user) || !managedEditor());
     $("tiktokDisconnect").hidden = !user;
     $("tiktokDisconnect").disabled = pending || outputBusy || active || Boolean(tiktokStatus?.needs_recovery);
@@ -1296,7 +1553,7 @@
     catch (error) { tiktokActionError = errorText(error); }
     finally {
       tiktokOperation = null;
-      await Promise.all([refreshTikTok(), refresh()]);
+      await Promise.all([refreshTikTok(true), refresh(true)]);
       renderTikTok();
     }
   }
@@ -1338,6 +1595,7 @@
       server: $("outputServer").value,
       region: $("outputRegion").value,
       service: outputService,
+      picking: outputPicking,
       orientation: $("outputOrientation").value,
       manual: tiktokManual,
       title: $("tiktokTitle").value,
@@ -1373,12 +1631,13 @@
     $("tiktokAutomatic").setAttribute("aria-pressed", String(!tiktokManual));
     $("tiktokManual").setAttribute("aria-pressed", String(tiktokManual));
     $("tiktokManaged").hidden = !managed;
-    $("outputManualFields").hidden = managed;
+    $("outputConnection").hidden = managed || outputPicking;
+    $("outputLook").hidden = outputPicking;
     $("tiktokKeyLiveCenter").hidden = managed || outputService !== "tiktok";
     $("outputKeyField").hidden = managed;
     $("outputKey").disabled = managed;
     for (const id of ["outputOrientation", "removeOutput", "saveOutput"]) $(id).disabled = outputBusy;
-    $("outputServices").hidden = !fresh;
+    $("outputServices").hidden = !outputPicking;
     $("regionField").hidden = !fresh || outputService !== "twitch";
     // Server-and-key services can change both (TikTok issues new ones for each LIVE), so the
     // server stays editable; empty keeps the saved one.
@@ -1387,13 +1646,11 @@
     $("outputServer").placeholder = !fresh
       ? t("Empty keeps saved server")
       : outputService === "kick"
-        ? "rtmps://….global-contribute.live-video.net"
+        ? "rtmps://….live-video.net"
         : t("rtmp:// or rtmps://");
-    $("outputKeyWhere").hidden = !fresh && !(outputService === "tiktok" && !managed);
+    $("outputKeyNote").hidden = managed || outputPicking || (!fresh && outputService !== "tiktok");
     renderVerticalHint();
-    text("outputKeyWhere", t(managed
-      ? "Mora gets each stream's key from Streamlabs. Your TikTok account needs LIVE access there."
-      : ({
+    text("outputKeyWhere", t(({
           twitch: "Find the key in Twitch: Creator Dashboard → Settings → Stream → Primary Stream key.",
           youtube: "Find the key in YouTube Studio: Create → Go live, then copy the stream key.",
           tiktok: "Copy the Server URL and Stream key from TikTok LIVE Producer. TikTok makes new ones for each LIVE, so paste both again each time.",
@@ -1401,21 +1658,12 @@
           custom: "Use the RTMP or RTMPS URL from your server, including its app path.",
         })[outputService]));
     $("removeOutput").hidden = fresh;
-    $("outputEditorTitle").hidden = !fresh;
     $("saveOutput").classList.toggle("primary", !managed || Boolean(tiktokStatus?.username));
     renderOutputLiveWarn();
     $("outputKeyLabel").textContent = t("Stream key");
     $("outputKey").placeholder = t(fresh ? "Paste key" : "Saved · type a new key to replace it");
-    document
-      .querySelectorAll("[data-service]")
-      .forEach((el) =>
-        el.setAttribute(
-          "aria-pressed",
-          String(el.dataset.service === outputService),
-        ),
-      );
   }
-  function openOutput(id, trigger) {
+  function openOutput(id, trigger, newKey = false) {
     if (outputBusy) return;
     saveOutputDraft();
     outputEditing = id;
@@ -1425,6 +1673,9 @@
     const d = (state.snap?.destinations || []).find((d) => d.id === id),
       draft = outputDrafts.get(id);
     outputService = draft?.service || d?.service || "twitch";
+    // A new output starts at the platform list, unless a cancelled one left typed input behind.
+    const typed = draft && [draft.name, draft.key, draft.server, draft.title].some(Boolean);
+    outputPicking = id === "new" && (!typed || Boolean(draft.picking));
     tiktokManual = draft?.manual ?? (d ? !d.tiktok : !managedAvailable());
     $("tiktokTitle").value = draft?.title ?? d?.tiktok?.title ?? "";
     const game = draft?.game ?? d?.tiktok?.game ?? "Other";
@@ -1444,19 +1695,16 @@
     $("outputServer").value = draft?.server || "";
     $("outputRegion").value =
       draft?.region || store("mora.region") || "Auto - Nearest";
-    $("outputConfirm").hidden = true;
     text("outputError", nativeMessage(d?.error || ""));
-    $("outputEditor").hidden = false;
-    if (id === "new") $("outputEditorHome").append($("outputEditor"));
-    else outputNodes.get(id)?.after($("outputEditor"));
+    if (!outputDialog.open) outputDialog.showModal();
     outputFields();
     renderOutputs();
-    reveal($("outputEditor"), 0);
-    if (managedEditor()) { void refreshTikTok(); $("tiktokTitle").focus(); }
-    else if (id === "new") (!$("serverField").hidden ? $("outputServer") : $("outputKey")).focus();
-    else (d?.key_rejected ? $("outputKey") : $("outputName")).focus();
-    // A long list can scroll: bring the whole form, Save included, into view.
-    $("outputEditor").scrollIntoView({ block: "nearest" });
+    if (outputPicking) focusField($("outputServices").querySelector("button"));
+    else if (managedEditor()) { void refreshTikTok(); focusField($("tiktokTitle")); }
+    else if (id === "new") focusField(!$("serverField").hidden ? $("outputServer") : $("outputKey"));
+    // New key goes straight to pasting, so the field takes focus even after a click.
+    else if (newKey) $("outputServer").focus();
+    else focusField(d?.key_rejected ? $("outputKey") : $("outputName"));
   }
   function closeOutput() {
     saveOutputDraft();
@@ -1464,11 +1712,9 @@
     $("tiktokToken").value = "";
     $("tiktokTokenFallback").open = false;
     outputEditing = null;
-    $("outputEditor").hidden = true;
-    $("outputEditorHome").append($("outputEditor"));
-    $("outputConfirm").hidden = true;
+    if (outputDialog.open) outputDialog.close();
     renderOutputs();
-    outputTrigger?.focus();
+    (outputTrigger?.getClientRects().length ? outputTrigger : $("addOutput")).focus();
   }
   function outputUrl(key) {
     if (outputService === "twitch")
@@ -1494,7 +1740,7 @@
     outputBusy = true;
     try {
       await invoke("use_rtmps", { id });
-      await refresh();
+      await refresh(true);
       toast(t("Encrypted. The key now travels over RTMPS."));
     } catch (e) {
       toast(errorText(e));
@@ -1506,30 +1752,29 @@
   async function toggleOutput(id) {
     const row = state.snap.destinations.find((d) => d.id === id);
     if (!row || outputBusy) return;
-    const enabled = !row.enabled;
+    const enabled = !row.enabled, focusBack = keepFocus();
     outputBusy = true;
     try {
       await invoke("update_destination", { id, enabled });
-      await refresh();
-      if (enabled) {
-        state.stopped = false;
-        await ensureReady();
-      }
+      await refresh(true);
+      if (enabled) await ensureReady();
     } catch (e) {
       toast(errorText(e));
-      await refresh();
+      await refresh(true);
     } finally {
       outputBusy = false;
       renderOutputs();
+      focusBack();
     }
   }
   async function submitOutput(event) {
     event.preventDefault();
     if (outputBusy) return;
+    if (outputPicking) return;
     const editing = outputEditing,
       key = $("outputKey").value.trim(),
       managed = managedEditor();
-    let settings, name;
+    let settings, name, saved = false;
     text("outputError", "");
     try {
       if (managed && !tiktokStatus?.username) throw "Connect Streamlabs first.";
@@ -1568,21 +1813,21 @@
       changedOutputs.delete(editing);
       outputEditing = null;
       outputRevision++;
-      $("outputEditor").hidden = true;
-      $("outputEditorHome").append($("outputEditor"));
-      await refresh();
-      if (!state.seen) await ensureReady();
-      $("addOutput").focus();
+      if (outputDialog.open) outputDialog.close();
+      saved = true;
+      await refresh(true);
+      // After Stop, Mora stays off until Start Mora or an output is switched on.
+      // The pop-up has closed, so a start failure is said where it can be seen.
+      if (!state.stopped) await ensureReady().catch(e => toast(errorText(e)));
     } catch (e) {
       if (editing === "new" && typeof e?.applied_id === "string") {
-        await refresh();
+        await refresh(true);
         const applied = state.snap?.destinations.find(d => d.id === e.applied_id);
         if (applied) {
           outputEditing = applied.id; outputRevision++;
           $("outputName").value = applied.name;
           outputDrafts.delete("new");
           changedOutputs.delete("new");
-          outputNodes.get(applied.id)?.after($("outputEditor"));
           outputFields();
         }
       }
@@ -1591,50 +1836,48 @@
       outputBusy = false;
       $("saveOutput").disabled = false;
       renderOutputs();
+      if (saved && document.activeElement === document.body) (editing !== "new" && outputTrigger?.getClientRects().length ? outputTrigger : $("addOutput")).focus();
     }
   }
+  const chatDialog = $("chatDialog");
   function makeChatRows() {
     for (const source of Object.keys(labels)) {
       const row = node("div", "item chat-row");
       row.dataset.source = source;
       const info = node("div", "grow");
-      info.append(
-        node("h2", "row-title", labels[source]),
-        node("p", "sub chat-channel"),
-      );
+      const line = node("p", "card-line"), handle = node("span", "chat-handle");
+      handle.translate = false;
+      line.append(node("span", "output-status chat-status"), handle);
+      info.append(node("h2", "row-title", labels[source]), line);
       // Same anatomy as Outputs: status, Edit, switch. Remove lives in the editor.
-      const edit = button(t("Edit"), "link chat-edit", () => chatEditing === source ? closeChat() : openChat(source, edit));
+      const edit = button(t("Edit"), "link chat-edit", () => openChat(source, edit));
+      edit.setAttribute("aria-haspopup", "dialog");
       edit.setAttribute("aria-label", t("Edit {provider} chat", { provider: labels[source] }));
-      const identity = node("div", "grow identity-copy");
-      identity.append(tile(source), info);
       const toggle = button("", "switch chat-toggle", () => toggleChat(source));
       toggle.setAttribute("role", "switch");
       toggle.setAttribute("aria-label", t("Enable {provider} chat", { provider: labels[source] }));
-      row.append(identity, node("span", "output-status chat-status"), edit, toggle);
+      const more = node("div", "card-more");
+      more.append(node("p", "sub chat-channel"));
+      row.append(tile(source), info, edit, toggle, more);
       chatNodes.set(source, row);
       $("chatList").append(row);
     }
   }
-  // True while the editor adds a chat; its Platform select then lists the chats not yet added.
+  // While the editor adds a chat: `chatEditing` is empty until a platform is picked from its list.
   let addingChat = false;
   function unaddedChats() {
     return chatSources.filter((source) => !configured(state.providers.find((p) => p.source === source)) && !state.remembered?.[chatSources.indexOf(source)]);
   }
   function renderAddChat() {
     const open = unaddedChats();
-    if (addingChat && !open.includes(chatEditing)) addingChat = false;
-    $("chatAddRow").hidden = !open.length || chatEditing !== null;
-    $("addChat").setAttribute("aria-expanded", String(addingChat));
+    if (addingChat && chatEditing && !open.includes(chatEditing)) addingChat = false;
+    $("chatNone").hidden = open.length < chatSources.length;
+    $("addChat").hidden = !open.length || $("chatMessagesPanel").hidden;
     $("addChat").disabled = chatBusy;
-    $("chatPlatformField").hidden = !addingChat;
-    const select = $("chatPlatform");
-    if (select.dataset.sources !== open.join()) {
-      select.dataset.sources = open.join();
-      select.replaceChildren(...open.map((source) => new Option(labels[source], source)));
-    }
-    if (addingChat) select.value = chatEditing;
-    select.disabled = chatBusy;
+    $("chatBack").hidden = !addingChat || !chatEditing;
+    for (const choice of $("chatServices").children) choice.hidden = !open.includes(choice.dataset.source);
   }
+  const CHAT_STATES = { connected: "Connected", connecting: "Connecting", waiting: "Waiting", paused: "Paused", error: "Failed" };
   const CHANNEL_MARK = String.fromCharCode(0x2063);
   function renderChat() {
     renderOverlays();
@@ -1661,28 +1904,29 @@
         summary +=
           " · " +
           t(p.limit === "daily"
-            ? "paused, daily limit reached"
-            : "paused, request limit reached");
+            ? "paused, YouTube's daily limit reached"
+            : "paused, YouTube's request limit reached");
       else if (exists && p.state !== "connected")
         summary += " · " + nativeMessage(p.message || p.state);
       if (exists && Number.isFinite(p.retry_seconds)) {
         summary += " · " + t("Retry in {seconds} s", { seconds: p.retry_seconds });
       }
-      const plain = summary.replace(CHANNEL_MARK, handle || "");
-      if (sub.title !== plain) {
-        if (summary.includes(CHANNEL_MARK)) {
-          const [before, after] = summary.split(CHANNEL_MARK);
-          sub.replaceChildren(before, node("span", "mono", handle), node("span", "chat-state", after));
-        } else sub.replaceChildren(node("span", "chat-state", summary));
-      }
-      sub.title = plain;
+      // The name sits on the card's line; what is left of the sentence is the note under it.
+      const said = summary.replace(CHANNEL_MARK, "").replace(/^[\s·]+/, ""), name = row.querySelector(".chat-handle");
+      if (name.textContent !== (handle || "")) name.textContent = name.title = handle || "";
       const nextState = exists ? p.state : "off";
       const changedState = row.dataset.state && row.dataset.state !== nextState;
       row.dataset.state = nextState;
-      // Connected is the one state without a message; the others explain themselves in the sub line.
+      // The state in one word, as in Outputs and Health; the line under the name says why.
+      const off = !exists || Boolean(state.chatSettings?.disabled_sources?.[source]);
       const status = row.querySelector(".chat-status");
-      status.textContent = nextState === "connected" ? t("Connected") : "";
-      status.dataset.state = nextState;
+      status.textContent = t(off ? "Off" : CHAT_STATES[nextState] || "Waiting");
+      status.dataset.state = off ? "off" : nextState;
+      status.classList.toggle("warn", !off && ["error", "paused"].includes(nextState));
+      const note = said === status.textContent ? "" : said.charAt(0).toLocaleUpperCase(language) + said.slice(1);
+      if (sub.textContent !== note) sub.textContent = sub.title = note;
+      row.querySelector(".card-more").hidden = !note;
+      row.toggleAttribute("data-off", off);
       if (changedState) reveal(row, 0);
       sub.classList.toggle(
         "warn",
@@ -1692,24 +1936,21 @@
       row.hidden = !exists && !remembered;
       const edit = row.querySelector(".chat-edit");
       edit.disabled = chatBusy;
-      // The label stays "Edit" while the form is open, so the row doesn't shift; the form's
-      // Cancel closes it, and the pressed look shows which chat is open.
       edit.textContent = t("Edit");
       // The spoken name starts with the visible word (label in name).
       edit.setAttribute("aria-label", t("Edit {provider} chat", { provider: labels[source] }));
-      edit.setAttribute(
-        "aria-expanded",
-        String(chatEditing === source),
-      );
       const toggle = row.querySelector(".chat-toggle");
       toggle.hidden = !exists && !remembered;
       toggle.disabled = chatBusy;
-      toggle.setAttribute("aria-checked", String(exists && !state.chatSettings?.disabled_sources?.[source]));
+      toggle.setAttribute("aria-checked", String(!off));
     }
     renderAddChat();
-    $("removeChat").hidden = !chatEditing || (!configured(state.providers.find((p) => p.source === chatEditing)) && !state.remembered?.[chatSources.indexOf(chatEditing)]);
+    // A chat that was removed but whose username Mora remembers opens as "Add": its button forgets
+    // the username, so it says so instead of offering to remove a chat that isn't there.
+    // A chat in the list, set up or switched off with its channel kept, can be removed from there.
+    const editingConfigured = Boolean(chatEditing) && configured(state.providers.find((p) => p.source === chatEditing));
+    $("removeChat").hidden = !chatEditing || (!editingConfigured && !state.remembered?.[chatSources.indexOf(chatEditing)]);
     $("removeChat").disabled = chatBusy;
-    $("view-chat").classList.toggle("editing", chatEditing !== null);
     renderMessages();
   }
   function saveChatDraft() {
@@ -1720,12 +1961,32 @@
         mode: document.querySelector('input[name="youtubeMode"]:checked')?.value || "key",
       });
   }
+  // Add chat starts at the list of platforms without one, as Add output does.
+  function pickChat() {
+    if (chatBusy) return;
+    saveChatDraft();
+    const last = chatEditing;
+    addingChat = true;
+    chatEditing = null;
+    chatTrigger = $("addChat");
+    chatDialog.classList.add("picking");
+    text("chatEditorTitle", t("Add chat"));
+    $("chatCurrent").hidden = $("chatDialogTile").hidden = true;
+    $("chatServices").hidden = false;
+    text("chatError", "");
+    if (!chatDialog.open) chatDialog.showModal();
+    renderChat();
+    focusField($("chatServices").querySelector(last ? `[data-source="${last}"]` : ":not([hidden])"));
+  }
   function openChat(source, trigger, adding = false) {
     if (chatBusy) return;
     saveChatDraft();
     addingChat = adding;
     chatEditing = source;
     chatTrigger = trigger;
+    chatDialog.classList.remove("picking");
+    $("chatServices").hidden = true;
+    $("chatDialogTile").hidden = false;
     const draft = chatDrafts.get(source),
       p = state.providers.find((p) => p.source === source),
       remembered = configured(p)
@@ -1738,11 +1999,12 @@
     $("youtubeMode").hidden = source !== "youtube";
     document.querySelector(`input[name="youtubeMode"][value="${noKey ? "no_key" : "key"}"]`).checked = true;
     renderChatKey(source, noKey, p?.has_session_key);
-    text(
-      "chatEditorTitle",
-      t(configured(p) ? "Edit {provider}" : "Add {provider}", { provider: labels[source] }),
-    );
-    text("chatCurrent", configured(p) ? t("· now {channel}", { channel: p.channel }) : "");
+    text("chatEditorTitle", labels[source]);
+    text("chatCurrent", adding ? t("New chat") : configured(p) ? p.channel : remembered);
+    $("chatCurrent").translate = adding;
+    // The field below already shows the channel.
+    $("chatCurrent").hidden = !adding && $("chatCurrent").textContent === $("chatChannel").value;
+    $("chatDialogTile").replaceChildren(tile(source));
     const placeholders = {
       twitch: "Channel name or twitch.tv link",
       youtube: "@handle or link",
@@ -1755,15 +2017,11 @@
       "aria-label",
       t(source === "youtube" ? "{provider} channel or live video" : "{provider} channel", { provider: labels[source] }),
     );
-    text("saveChat", t(configured(p) || remembered ? "Save" : "Add chat"));
+    text("saveChat", t(configured(p) || remembered ? "Save" : "Add"));
     text("chatError", "");
-    $("chatEditor").hidden = false;
-    // Editing opens under its row; adding opens where + Add chat was.
-    if (adding) $("chatAddRow").before($("chatEditor"));
-    else chatNodes.get(source).after($("chatEditor"));
+    if (!chatDialog.open) chatDialog.showModal();
     renderChat();
-    reveal($("chatEditor"), 0);
-    $("chatChannel").focus();
+    focusField($("chatChannel"));
     if (source === "tiktok" && managedAvailable() && !draft?.channel && !remembered && !configured(p)) {
       void refreshTikTok().then(() => {
         if (chatEditing !== source || $("chatChannel").value || !tiktokStatus?.username) return;
@@ -1811,12 +2069,11 @@
     saveChatDraft();
     chatEditing = null;
     addingChat = false;
-    $("chatEditor")
-      .getAnimations()
-      .forEach((animation) => animation.cancel());
-    $("chatEditor").hidden = true;
-    $("chatEditorHome").append($("chatEditor"));
+    if (chatDialog.open) chatDialog.close();
     renderChat();
+    focusChatTrigger();
+  }
+  function focusChatTrigger() {
     (chatTrigger?.getClientRects().length ? chatTrigger : $("addChat")).focus();
   }
   async function submitChat(event) {
@@ -1856,9 +2113,10 @@
         },
       });
       $("chatKey").value = "";
-      saveChatDraft();
       changedChats.delete(source);
       closeChat();
+      // Saved, so Edit opens with the saved channel, not what was typed.
+      chatDrafts.delete(source);
       await pollChat(true);
     } catch (e) {
       text("chatError", errorText(e));
@@ -1866,6 +2124,7 @@
       chatBusy = false;
       $("saveChat").disabled = false;
       renderChat();
+      if (!chatDialog.open && document.activeElement === document.body) focusChatTrigger();
     }
   }
   async function toggleChat(source) {
@@ -1876,6 +2135,7 @@
       openChat(source, chatNodes.get(source).querySelector(".chat-toggle"));
       return;
     }
+    const focusBack = keepFocus();
     chatBusy = true;
     chatActionError = "";
     chatRevision++;
@@ -1889,6 +2149,41 @@
     } finally {
       chatBusy = false;
       renderChat();
+      focusBack();
+    }
+  }
+  // Remove asks first, over the editor it was chosen in; the editor stays if the answer is Cancel.
+  let removeConfirmed = null;
+  function askRemove(name, detail, remove) {
+    text("removeTitle", t("Remove {name}?", { name }));
+    text("removeDetail", detail);
+    removeConfirmed = remove;
+    $("removeDialog").showModal();
+    $("keepRemove").focus();
+  }
+  $("keepRemove").addEventListener("click", () => dismiss($("removeDialog")));
+  $("confirmRemove").addEventListener("click", () => {
+    $("removeDialog").close();
+    void removeConfirmed();
+  });
+  async function removeOutput(id) {
+    if (outputBusy) return;
+    outputBusy = true;
+    renderOutputs();
+    let problem = "";
+    try {
+      await invoke("remove_destination", { id });
+      $("outputKey").value = "";
+      outputDrafts.delete(id);
+      changedOutputs.delete(id);
+      closeOutput();
+    } catch (e) { problem = errorText(e); }
+    try { await refresh(true); }
+    finally {
+      if (problem) text("outputError", problem);
+      outputBusy = false;
+      renderOutputs();
+      if (state.view === "outputs") $(outputEditing === null ? "addOutput" : "removeOutput").focus();
     }
   }
   async function removeChat(source) {
@@ -1896,36 +2191,37 @@
     chatBusy = true;
     chatActionError = "";
     chatRevision++;
+    let removed = false;
     try {
       await invoke("audience_disconnect", { source });
+      removed = true;
       changedChats.delete(source);
-      const draft = chatDrafts.get(source);
-      if (draft) draft.key = "";
+      chatDrafts.delete(source);
       if (chatEditing === source) {
         $("chatKey").value = "";
         closeChat();
+        chatDrafts.delete(source);
       }
       await pollChat(true);
     } catch (e) {
-      text("chatStatusError", errorText(e));
+      // Beside the button that failed: the page's own line is behind the open pop-up.
+      if (chatDialog.open) text("chatError", errorText(e));
+      else {
+        chatActionError = errorText(e);
+        text("chatStatusError", chatActionError);
+      }
     } finally {
       chatBusy = false;
       renderChat();
+      if (!removed) return;
       const edit = chatNodes.get(source).querySelector(".chat-edit");
       (edit.getClientRects().length ? edit : $("addChat")).focus();
     }
   }
   function renderMessages() {
     if (state.view !== "chat") return;
-    const sample = !testLivePreview || !state.messages.length;
-    $("chatSample").hidden = !sample;
-    text("chatSample", t("Example chat"));
-    $("chatMessages").setAttribute("aria-label", t(sample ? "Example messages" : "Incoming messages"));
-    const settings = state.chatSettings || {};
-    preview.setEmoteProviders(settings.emote_providers || {});
-    // The on-stream source policy applies to real comments, not these local examples.
-    preview.update(sample ? sampleChat.messages : state.messages);
-    scheduleSample();
+    for (const view of previews) view.setEmoteProviders(state.chatSettings?.emote_providers || {});
+    renderSamples();
   }
   const CHAT_KINDS = {
     twitch: [["msg", "Messages"], ["sub", "Subs"], ["gift", "Gifts"], ["bits", "Bits"], ["raid", "Raids"], ["announce", "Announcements"]],
@@ -1934,6 +2230,41 @@
     kick: [["msg", "Messages"], ["sub", "Subs"]],
   };
   let filterSurface = "dock", filterPlatform = "twitch";
+  const kindsDialog = $("kindsDialog");
+  // How many of a platform's types a surface shows: none while the platform is off there.
+  const shownKinds = (settings, surface, platform) => surface === "on_stream" && !streamSourceOn(settings, platform) ? 0
+    : CHAT_KINDS[platform].filter(([kind]) => chatKindOn(settings, surface, platform, kind)).length;
+  // A row's summary: the platforms it shows, then how many of their types are hidden.
+  function surfaceSummary(settings, surface) {
+    const shown = chatSources.filter((p) => shownKinds(settings, surface, p));
+    if (!shown.length) return t("Nothing");
+    const hidden = shown.reduce((sum, p) => sum + CHAT_KINDS[p].length - shownKinds(settings, surface, p), 0);
+    return (shown.length === chatSources.length ? t("All platforms") : shown.map((p) => labels[p]).join(", "))
+      + (hidden ? " · " + translatedCount(hidden, "{count} type hidden", "{count} types hidden") : "");
+  }
+  // One pop-up for what chat shows: the dock's and the one on stream, a platform at a time.
+  function openKinds(surface, trigger) {
+    filterSurface = surface; kindsTrigger = trigger;
+    // Open on a platform that shows something here, if there is one.
+    const settings = state.chatSettings || defaultChatSettings();
+    filterPlatform = chatSources.find((p) => shownKinds(settings, surface, p)) || "twitch";
+    text("kindsTitle", t(surface === "dock" ? "Chat dock" : "Chat on stream"));
+    $("dockManualToggle").hidden = surface !== "dock";
+    renderChatSettings();
+    kindsDialog.showModal();
+  }
+  let kindsTrigger = null;
+  kindsDialog.addEventListener("close", () => { if (kindsTrigger?.getClientRects().length) kindsTrigger.focus(); });
+  $("kindsPlatforms").append(...chatSources.map((platform) => {
+    const choice = button(labels[platform], "", () => { filterPlatform = platform; renderChatSettings(); });
+    choice.dataset.kindsPlatform = platform;
+    choice.translate = false;
+    return choice;
+  }));
+  $("editChatDock").addEventListener("click", (event) => openKinds("dock", event.currentTarget));
+  $("editChatOnStream").addEventListener("click", (event) => openKinds("on_stream", event.currentTarget));
+  $("editViewersDock").addEventListener("click", () => { $("viewersDialog").showModal(); renderSamples(); });
+  $("viewersDialog").addEventListener("close", () => $("editViewersDock").focus());
   function defaultChatSettings() {
     // Shown only until the first snapshot; saving waits for Rust's settings.
     return { dock: { kinds: {}, gift_min_coins: 0 }, on_stream: { kinds: {}, gift_min_coins: 0 }, hide_bots: false, hidden_people: [], highlight_name: true, highlight_words: [], dock_text: "M", emote_providers: {}, youtube_no_key: false, on_stream_sources: {}, follow_twitch_rules: true, hide_marks_on_stream: false };
@@ -1964,50 +2295,51 @@
     });
     return chatSettingsQueue;
   }
-  // A kind check: a pressed toggle drawn as a small checkbox (What shows in the dock / on stream).
-  function kindCheck(label, value, onClick) {
-    const check = button("", "kind-check", onClick), box = node("span", "box");
-    box.setAttribute("aria-hidden", "true"); box.append(icon("check"));
-    check.append(box, document.createTextNode(label));
-    check.setAttribute("aria-pressed", String(value));
-    return check;
-  }
-  function platformMark(platform) {
-    const mark = window.MoraChatPresentation.MARKS[platform];
-    const svg = window.MoraChatPresentation.svg(mark, "ui-icon platform-mark");
-    svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
-    return svg;
-  }
-  // Chat settings rows carry the same neutral icon tile as Settings rows.
-  function rowTile(name) {
-    const span = node("span", "identity-tile");
-    span.setAttribute("aria-hidden", "true"); span.append(icon(name));
-    return span;
-  }
-  // A status line under a row: a word with an icon, amber for a problem, muted for information.
-  function rowNote(message, warn) {
-    const line = node("p", "row-note" + (warn ? " warn" : ""));
-    line.append(icon(warn ? "triangle-alert" : "info"), node("span", "", message));
-    return line;
-  }
-  function settingsSwitch(label, value, onClick, tileName) {
+  function settingsSwitch(label, value, onClick) {
     label = t(label);
-    const row = node("div", "item s");
+    const row = node("div", "item toggle");
     const copy = node("div", "grow");
     copy.append(node("h3", "", label));
-    if (tileName) row.append(rowTile(tileName));
     row.append(copy);
     const toggle = button("", "switch", onClick);
     toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-label", label);
     toggle.setAttribute("aria-checked", String(value));
     row.append(toggle); return row;
   }
+  // A page's setting: its name, then the switch or value that changes it.
+  function settingLine(label, control) {
+    const row = node("div", "ln");
+    row.append(node("span", "ln-t", label), control);
+    return row;
+  }
+  const OTHER_STREAM_SOURCES = ["youtube", "tiktok", "kick"];
+  // Twitch's rule keeps other platforms off a Twitch stream until one is turned on by hand.
+  const streamSourceOn = (settings, platform) =>
+    settings.on_stream_sources?.[platform] !== false && !(state.streamPolicy?.twitch_rule && platform !== "twitch");
+  // Twitch's rule (only Twitch chat on a Twitch stream) is part of this switch: turning on
+  // another platform stops following it, with a warning on the page, and turning the last
+  // other platform off follows it again.
+  $("streamSourceToggle").addEventListener("click", () => {
+    const platform = filterPlatform;
+    const turningOn = $("streamSourceToggle").getAttribute("aria-checked") !== "true";
+    void saveChatSettings((next) => {
+      next.on_stream_sources = { ...(next.on_stream_sources || {}) };
+      const policyNow = state.streamPolicy || { allowed: [] };
+      const shown = (p) => p !== platform && next.on_stream_sources[p] !== false && (!policyNow.twitch_rule || p === "twitch");
+      if (turningOn && platform !== "twitch" && policyNow.twitch_rule) {
+        next.follow_twitch_rules = false;
+        // Platforms the rule was hiding stay off until chosen.
+        for (const other of OTHER_STREAM_SOURCES) if (other !== platform) next.on_stream_sources[other] = false;
+      }
+      next.on_stream_sources[platform] = turningOn;
+      if (!turningOn && !OTHER_STREAM_SOURCES.some(shown)) next.follow_twitch_rules = true;
+    });
+  });
   function renderChatSettings() {
     renderChatSources();
     const settings = state.chatSettings || defaultChatSettings();
     applyChatPresentation();
-    for (const button of document.querySelectorAll("[data-dock-text]"))
-      button.setAttribute("aria-pressed", String(button.dataset.dockText === settings.dock_text));
+    $("dockText").value = settings.dock_text;
     $("hideCommonBots").setAttribute("aria-checked", String(settings.hide_bots));
     $("highlightMyName").setAttribute("aria-checked", String(settings.highlight_name));
     const emotes = $("emoteSettings"), focusedEmote = document.activeElement?.dataset.emote;
@@ -2017,72 +2349,52 @@
       const codes = Object.entries(state.emoteStatus).filter(([key]) => key.endsWith("." + id)).map(([, code]) => code);
       return codes.includes("unreachable") ? "unreachable" : codes.includes("image_missing") ? "image_missing" : "";
     };
-    const emoteStatus = (id) => ({ unreachable: t("Couldn't reach · names show as text"), image_missing: t("Image unavailable · name shown") })[emoteProblem(id)] || "";
-    const native = settingsSwitch("Platform emotes", settings.emote_providers?.native ?? true, emoteFlip("native"), "smile");
-    if (emoteStatus("native")) native.querySelector(".grow").append(node("p", "sub", emoteStatus("native")));
-    const services = node("div", "item s emote-services"), servicesCopy = node("div", "grow"), choice = node("div", "choice multi");
-    // Fetching from these services shares the viewer's IP address: a consequence, so it stays under the row.
-    const servicesTitle = node("h3", "", t("Emote services")); servicesTitle.id = "emoteServicesTitle";
-    servicesCopy.append(servicesTitle, node("p", "sub", t("They receive your IP address.")));
-    choice.setAttribute("role", "group"); choice.setAttribute("aria-labelledby", "emoteServicesTitle");
-    const notes = node("div", "row-notes emote-notes");
-    for (const [id, label] of [["7tv", "7TV"], ["bttv", "BetterTTV"], ["ffz", "FrankerFaceZ"]]) {
-      const on = settings.emote_providers?.[id] ?? true, status = emoteStatus(id), warn = emoteProblem(id) === "unreachable";
-      const service = button(label, "", emoteFlip(id));
-      service.dataset.emote = id;
-      service.setAttribute("aria-pressed", String(on));
-      if (status) { service.title = status; service.setAttribute("aria-label", label + " · " + status); }
-      if (status && on && warn) { const dot = node("span", "status-dot"); dot.setAttribute("aria-hidden", "true"); service.append(dot); }
-      if (status && on) notes.append(rowNote(label + ": " + status, warn));
-      choice.append(service);
-    }
-    services.append(rowTile("sparkles"), servicesCopy, choice);
-    emotes.replaceChildren(native, services);
-    if (notes.children.length) emotes.append(notes);
+    const emoteStatus = (id) => ({ unreachable: t("Couldn't load emotes · names show as text"), image_missing: t("Image unavailable · name shown") })[emoteProblem(id)] || "";
+    const emoteRows = [["native", "Platform emotes"], ["7tv", "7TV"], ["bttv", "BetterTTV"], ["ffz", "FrankerFaceZ"]].map(([id, label]) => {
+      const row = settingLine(t(label), settingsSwitch(label, settings.emote_providers?.[id] ?? true, emoteFlip(id)).querySelector(".switch"));
+      const toggle = row.lastElementChild, status = emoteStatus(id);
+      toggle.dataset.emote = id;
+      // A problem stands on the line it is about; the pointer and screen readers get the consequence too.
+      if (status) {
+        const problem = node("span", "ln-note" + (emoteProblem(id) === "unreachable" ? " warn" : ""), status.split(" · ")[0]);
+        problem.title = status;
+        toggle.setAttribute("aria-label", t(label) + " · " + status);
+        toggle.before(problem);
+      }
+      return row;
+    });
+    emotes.replaceChildren(...emoteRows);
     if (focusedEmote) emotes.querySelector(`[data-emote="${focusedEmote}"]`)?.focus();
-    const tabs = $("chatFilterTabs"); tabs.replaceChildren();
-    for (const platform of chatSources) {
-      const off = CHAT_KINDS[platform].filter(([kind]) => !chatKindOn(settings, filterSurface, platform, kind)).length;
-      const tab = button("", "", () => { filterPlatform = platform; renderChatSettings(); $("filterTab-" + platform).focus(); });
-      tab.append(platformMark(platform), node("span", "", labels[platform]));
-      if (off) { const count = node("span", "count", t("{count} hidden", { count: off })); count.setAttribute("aria-hidden", "true"); tab.append(count); }
-      tab.setAttribute("aria-label", off ? t("{platform} ({count} hidden)", { platform: labels[platform], count: off }) : labels[platform]);
-      tab.id = "filterTab-" + platform; tab.type = "button"; tab.setAttribute("role", "tab");
-      tab.dataset.platform = platform;
-      tab.setAttribute("aria-selected", String(platform === filterPlatform));
-      tab.setAttribute("aria-controls", "chatFilterRows"); tab.tabIndex = platform === filterPlatform ? 0 : -1;
-      tab.addEventListener("keydown", (event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        event.preventDefault(); const at = chatSources.indexOf(platform);
-        filterPlatform = event.key === "Home" ? chatSources[0] : event.key === "End" ? chatSources.at(-1) : chatSources[(at + (event.key === "ArrowRight" ? 1 : 3)) % 4];
-        renderChatSettings(); $("filterTab-" + filterPlatform).focus();
-      });
-      tabs.append(tab);
-    }
-    moveIndicator(tabs, $("filterTab-" + filterPlatform));
+    renderSamples();
     const rows = $("chatFilterRows"), focusedKind = document.activeElement?.closest?.("#chatFilterRows") ? document.activeElement.dataset.kind : null;
-    rows.replaceChildren(); rows.setAttribute("aria-labelledby", "filterTab-" + filterPlatform);
     const surface = filterSurface, platform = filterPlatform;
-    for (const [kind, label] of CHAT_KINDS[platform]) {
+    const kinds = CHAT_KINDS[platform].map(([kind, label]) => {
       const key = `${platform}.${kind}`;
-      const chip = kindCheck(t(label), chatKindOn(settings, surface, platform, kind), () => saveChatSettings((s) => { s[surface].kinds[key] = !chatKindOn(s, surface, platform, kind); }));
-      chip.dataset.kind = kind;
-      chip.dataset.platform = platform;
-      rows.append(chip);
-    }
+      const row = settingsSwitch(label, chatKindOn(settings, surface, platform, kind), () => saveChatSettings((s) => { s[surface].kinds[key] = !chatKindOn(s, surface, platform, kind); }));
+      const toggle = row.querySelector(".switch");
+      toggle.classList.add("kind-check");
+      toggle.dataset.kind = kind;
+      toggle.dataset.platform = platform;
+      return row;
+    });
+    rows.replaceChildren(...kinds);
     if (focusedKind) rows.querySelector(`[data-kind="${focusedKind}"]`)?.focus();
     $("giftMinimumRow").hidden = platform !== "tiktok" || !chatKindOn(settings, surface, platform, "gift");
     if (document.activeElement !== $("giftMinimum")) $("giftMinimum").value = String(settings[surface].gift_min_coins || 0);
+    text("hiddenPeopleSummary", settings.hidden_people.length ? settings.hidden_people.join(", ") : t("None"));
+    text("highlightWordsSummary", settings.highlight_words.length ? settings.highlight_words.join(", ") : t("None"));
     for (const [list, id, verb] of [[settings.hidden_people, "hiddenPeople", "Stop hiding {name}"], [settings.highlight_words, "highlightWords", "Stop highlighting {name}"]]) {
-      const box = $(id); box.replaceChildren();
+      const box = $(id), focused = document.activeElement?.closest?.("#" + id) ? document.activeElement.dataset.name : null;
+      box.replaceChildren();
       for (const name of list) {
-        const chip = node("span", "tag"); chip.setAttribute("role", "listitem"); chip.append(node("span", "", name));
+        const chip = node("div", "item tag"); chip.setAttribute("role", "listitem"); chip.append(node("span", "grow", name));
         const remove = button("", "", () => saveChatSettings((s) => { const key = id === "hiddenPeople" ? "hidden_people" : "highlight_words"; s[key] = s[key].filter((v) => v !== name); }));
-        remove.append(icon("x")); remove.setAttribute("aria-label", t(verb, { name })); chip.append(remove); box.append(chip);
+        remove.append(icon("x")); remove.setAttribute("aria-label", t(verb, { name })); remove.dataset.name = name; chip.append(remove); box.append(chip);
       }
+      if (focused !== null) (box.querySelector(`[data-name="${CSS.escape(focused)}"]`) || box.querySelector("button") || $(id === "hiddenPeople" ? "hidePerson" : "highlightWord")).focus();
     }
   }
-  for (const button of document.querySelectorAll("[data-dock-text]")) button.addEventListener("click", () => saveChatSettings((s) => { s.dock_text = button.dataset.dockText; }));
+  $("dockText").addEventListener("change", (event) => saveChatSettings((s) => { s.dock_text = event.target.value; }));
   $("hideCommonBots").addEventListener("click", () => saveChatSettings((s) => { s.hide_bots = !s.hide_bots; }));
   $("highlightMyName").addEventListener("click", () => saveChatSettings((s) => { s.highlight_name = !s.highlight_name; }));
   $("giftMinimum").addEventListener("input", () => {
@@ -2093,13 +2405,15 @@
     const surface = filterSurface, value = Math.max(0, Math.min(1000000, Number($("giftMinimum").value) || 0));
     saveChatSettings((s) => { s[surface].gift_min_coins = value; });
   });
-  // The token field reads as one input: a click on its empty space puts the caret in it.
-  for (const field of document.querySelectorAll(".token-field")) field.addEventListener("click", (event) => { if (event.target === field) field.querySelector("input").focus(); });
   for (const [form, input, key] of [["hidePersonForm", "hidePerson", "hidden_people"], ["highlightWordForm", "highlightWord", "highlight_words"]]) $(form).addEventListener("submit", async (event) => {
     event.preventDefault(); const draft = $(input).value, value = draft.trim().replace(LEADING_AT, ""); if (!value) return;
-    const saved = await saveChatSettings((s) => { if (s[key].length < 100 && !s[key].some((v) => v.toLowerCase() === value.toLowerCase())) s[key].push(value); });
+    const saved = await saveChatSettings((s) => { if (!s[key].some((v) => v.toLowerCase() === value.toLowerCase())) s[key].push(value); });
     if (saved && $(input).value === draft) $(input).value = "";
   });
+  for (const [open, dialog, input] of [["editHiddenPeople", "peopleDialog", "hidePerson"], ["editHighlightWords", "wordsDialog", "highlightWord"]]) {
+    $(open).addEventListener("click", () => { $(dialog).showModal(); focusField($(input)); });
+    $(dialog).addEventListener("close", () => { $(input).value = ""; $(open).focus(); });
+  }
   function scheduleChat() {
     clearTimeout(chatTimer);
     if (!hasReader()) return;
@@ -2112,33 +2426,11 @@
     if (chatPromise)
       return force ? chatPromise.then(() => pollChat(true)) : chatPromise;
     if (!force && !hasReader()) return;
-    const revision = chatRevision,
-      include = state.view === "chat" && !document.hidden;
-    chatPromise = invoke("audience_snapshot", {
-      after: state.cursor,
-      includeMessages: include,
-    })
-      .then(async (first) => {
-        let update = first;
-        let identityChanged = false;
+    const revision = chatRevision;
+    chatPromise = invoke("audience_snapshot")
+      .then((update) => {
         if (revision !== chatRevision) return;
-        if (
-          include &&
-          state.identityRevision !== null &&
-          state.identityRevision !== update.identity_revision
-        ) {
-          update = await invoke("audience_snapshot", {
-            after: null,
-            includeMessages: true,
-          });
-          if (revision !== chatRevision) return;
-          state.messages = [];
-          state.cursor = null;
-          identityChanged = true;
-        }
         twitchBadgeStatus = update.twitch_badge_status || "";
-        state.identityRevision =
-          update.identity_revision ?? state.identityRevision;
         state.providers = update.providers || [];
         $("chatStorageError").hidden = !update.channel_error;
         text("chatStorageError", nativeMessage(update.channel_error || ""));
@@ -2151,26 +2443,12 @@
         state.chatSettings = update.settings || state.chatSettings;
         const settingsLoadError = update.settings_error || "";
         state.settingsLoadError = settingsLoadError;
-        if ((settingsChanged || emoteChanged) && $("chatMessagesPanel").hidden) renderChatSettings();
+        if (settingsChanged || emoteChanged) renderChatSettings();
         state.remembered = update.remembered || [];
         renderTwitchStrip();
         state.chatOverlayOn = Boolean(update.overlay_enabled);
         state.streamPolicy = update.stream_policy || state.streamPolicy;
-        preview.setHideMarks(update.hide_marks);
-        if (include) {
-          if (update.retained) {
-            const keep = new Set(update.retained);
-            state.messages = state.messages.filter((m) => keep.has(m.seq));
-            const ids = new Set(state.messages.map((m) => m.seq));
-            state.messages.push(
-              ...(update.messages || []).filter((m) => !ids.has(m.seq)),
-            );
-            state.messages.sort((a, b) => a.seq - b.seq);
-          } else state.messages = update.messages || [];
-          state.cursor = update.cursor ?? state.cursor;
-          renderMessages();
-          if (identityChanged) preview.rebuild();
-        }
+        previews.forEach((view) => view.setHideMarks(update.hide_marks));
         if (state.view === "chat") text("chatStatusError", settingsLoadError || chatActionError);
         render();
       })
@@ -2193,135 +2471,193 @@
     const at = link.search(/[?#]/);
     return at < 0 ? link : link.slice(0, at + 1) + "••••••••";
   }
-  function setDockManual(open) {
-    $("dockManual").hidden = !open;
-    $("dockManualToggle").setAttribute("aria-expanded", String(open));
-    if (open) reveal($("dockManual"), 0);
+  // The chat and viewers docks share one link token; each has its own entry in OBS.
+  const docks = {
+    chat: {
+      added: "dockAdded", add: "addObsDock", edit: "editChatDock", manual: "dockManualToggle", dialog: "kindsDialog", result: "dockResult",
+      link: () => state.dock?.link,
+      title: () => t("Add Mora chat yourself"),
+      name: () => t("Name the dock Mora chat and paste this link."),
+      already: () => t("Mora chat is already in OBS. If you can't see it, tick it under Docks, then close OBS once so it keeps the dock in place."),
+      done: () => t("Added. When OBS opens, Mora chat is at its right edge; if not, tick it under Docks. Drag it where you want it, then close OBS once so it keeps the spot."),
+    },
+    viewers: {
+      added: "viewersDockAdded", add: "addViewersDock", edit: "editViewersDock", manual: "viewersManualToggle", dialog: "viewersDialog", result: "viewersDockResult",
+      link: () => state.dock?.viewers_link,
+      title: () => t("Add Mora viewers yourself"),
+      name: () => t("Name the dock Mora viewers and paste this link."),
+      already: () => t("Mora viewers is already in OBS. If you can't see it, tick it under Docks, then close OBS once so it keeps the dock in place."),
+      done: () => t("Added. When OBS opens, Mora viewers is at its right edge; if not, tick it under Docks. Drag it where you want it, then close OBS once so it keeps the spot."),
+    },
+  };
+  // One result shows at a time, under the row it is about.
+  function dockSay(id, message) {
+    // Under an open pop-up the row can't be read, so the message shows above it instead.
+    if (message && document.querySelector("dialog[open]")) { toast(message); return; }
+    for (const other of ["dockResult", "viewersDockResult"]) text(other, other === id ? message : "");
+  }
+  let manualDock = "chat", manualOpener = null;
+  function openDockManual(kind, opener) {
+    manualDock = kind;
+    manualOpener = opener;
+    const added = state.encoder === "slobs" || Boolean(state[docks[kind].added]);
+    text("dockManualTitle", added ? t("Dock link") : docks[kind].title());
+    $("dockManual").hidden = added;
+    $("dockManualFind").hidden = !added || state.encoder === "slobs";
+    text("dockManualFind", docks[kind].already());
+    text("dockManualName", docks[kind].name());
+    text("dockManualLink", maskedLink(docks[kind].link()));
+    if (!$("dockManualDialog").open) $("dockManualDialog").showModal();
+  }
+  // Dock and On stream: each example follows its own settings, so a choice shows its result.
+  const SAMPLE_VIEWERS = { twitch: 1284, youtube: 342, tiktok: 512, kick: 57 };
+  const sampleShows = (settings, surface, source) => chatKindOn(settings, surface, source, "msg") && (surface === "dock" || streamSourceOn(settings, source));
+  function sampleTile(source) {
+    const el = node("span", "sample-tile"), presentation = window.MoraChatPresentation;
+    el.dataset.source = source;
+    el.append(presentation.svg(presentation.MARKS[source], "chat-mark"));
+    return el;
+  }
+  function fillViewersSample(host) {
+    host.dataset.look = state.dockLook;
+    host.dataset.show = state.viewersShow;
+    if (!changedSince(host.id, [state.viewersShow])) return;
+    const total = node("div", "viewers-total"), head = node("p"), live = node("span", "sample-pill live", t("ON AIR"));
+    live.prepend(node("i"));
+    live.append(node("b", "num", "0:45:09"));
+    head.append(live, node("span", "", t("Viewers")));
+    total.append(head, node("strong", "num", number(Object.values(SAMPLE_VIEWERS).reduce((sum, n) => sum + n, 0))));
+    const cells = chatSources.map((source) => {
+      const cell = node("div", "viewers-cell");
+      cell.append(sampleTile(source), node("span", "", labels[source]), node("strong", "num", number(SAMPLE_VIEWERS[source])));
+      return cell;
+    });
+    const caption = head.lastElementChild;
+    host.replaceChildren(...(state.viewersShow === "platforms" ? [] : [total]), ...(state.viewersShow === "total" ? [] : cells));
+    // The caption is dropped where the time and a long translation leave it no room.
+    caption.hidden = head.scrollWidth > head.clientWidth + 1;
+  }
+  // The Messages example: a bot, one emote from each service, a highlighted word and your own name.
+  const COMMON_BOTS = ["nightbot", "streamelements"];
+  let filterRound = 0;
+  function renderFilterSample(settings) {
+    const rows = testRows?.();
+    if (rows?.length) { delete renderedKeys.filterSample; previews.forEach((view) => view.update(rows)); return; }
+    const name = state.providers.find((p) => p.source === "twitch" && p.channel)?.channel || "yourname";
+    const word = settings.highlight_words[0];
+    if (!changedSince("filterSample", [settings.emote_providers, settings.hide_bots, settings.hidden_people, settings.highlight_name, word, name])) return;
+    const emote = (id, shown, plain) => (settings.emote_providers?.[id] ?? true ? shown : plain);
+    const hidden = settings.hidden_people.map((person) => person.toLowerCase());
+    const lines = [
+      ["twitch", "Nightbot", "Follow the channel for updates!"],
+      ["twitch", "clutchfan", "that was close " + emote("native", "😂", "LUL")],
+      ["kick", "k_rogue", "no way " + emote("7tv", "🐱", "catJAM")],
+      ["twitch", "nightowl_77", emote("bttv", "😰", "monkaS") + " " + emote("ffz", "😴", "LilZ")],
+      ["youtube", "Alex T.", `when is the ${word || "giveaway"}?`, Boolean(word)],
+      ["tiktok", "sunny.clips", `@${name} what sens?`, settings.highlight_name],
+    ].filter(([, author]) => !hidden.includes(author.toLowerCase()) && !(settings.hide_bots && COMMON_BOTS.includes(author.toLowerCase())));
+    const first = ++filterRound * 100 - 1e9;
+    for (const view of previews) view.update(lines.map(([source, author, said], i) => ({ seq: first + i, source, author, color: null, badges: [], text: said, at: 0 })));
+    lines.forEach(([, , , marked], i) => { if (marked) for (const row of $("chatStyle").querySelectorAll(`[data-seq="${first + i}"]`)) row.classList.add("marked"); });
+  }
+  function renderSamples() {
+    const settings = state.chatSettings || defaultChatSettings();
+    if ($("viewersDialog").open) fillViewersSample($("viewersDialogSample"));
+    if (!$("chatFiltersPanel").hidden) renderFilterSample(settings);
+    if (!$("chatDockPanel").hidden) {
+      const scene = $("dockScene");
+      scene.dataset.look = state.dockLook;
+      scene.style.setProperty("--ui", (({ S: 12, L: 15, XL: 17 })[settings.dock_text] || 13) / 13);
+      dockPreview.setMode(nameStyle);
+      dockPreview.setLook(state.dockLook);
+      dockPreview.update(sampleChat.messages.filter((m) => sampleShows(settings, "dock", m.source)));
+      if (!$("dockSampleHead").childElementCount) {
+        const delay = node("span", "sample-pill");
+        delay.append(icon("timer"), node("b", "", t("{seconds} s", { seconds: number(30) })));
+        $("dockSampleHead").append(...chatSources.map(sampleTile), node("span", "grow"), delay);
+      }
+      fillViewersSample($("viewersSample"));
+    }
+    if (!$("chatStreamPanel").hidden) {
+      streamPreview.setMode(nameStyle);
+      streamPreview.setLook(bubbleLook);
+      streamPreview.setHideMarks(settings.hide_marks_on_stream);
+      streamPreview.update(sampleChat.messages.filter((m) => sampleShows(settings, "on_stream", m.source)));
+      text("badgeSampleValue", t("{seconds} s", { seconds: number(30) }));
+      $("badgeScene").toggleAttribute("data-off", !state.snap?.overlay_enabled);
+      $("streamScene").toggleAttribute("data-off", !state.chatOverlayOn);
+    }
+    scheduleSample();
   }
   function renderOverlays() {
     if (state.view !== "chat") return;
     const streamlabs = state.encoder === "slobs";
-    $("addObsDock").hidden = streamlabs;
-    if (streamlabs) setDockManual(false);
-    $("streamlabsDock").hidden = !streamlabs;
+    $("streamlabsDockNote").hidden = !streamlabs;
     const enabled = Boolean(state.snap?.overlay_enabled);
     $("overlayToggle").setAttribute("aria-checked", String(enabled));
-    $("copyDelayOverlay").hidden = !enabled;
+    $("badgeLinkRow").hidden = !enabled;
     $("chatOverlayToggle").setAttribute(
       "aria-checked",
       String(state.chatOverlayOn),
     );
-    $("copyChatOverlay").hidden = !state.chatOverlayOn;
-    $("copyTikTokChatOverlay").hidden = !state.chatOverlayOn;
-    $("addObsDock").disabled = dockBusy || !state.dock || state.dockAdded;
-    $("addObsDock").classList.toggle("added", Boolean(state.dockAdded));
-    text("addObsDock", t(state.dockAdded ? "Added to OBS" : "Add to OBS"));
-    $("dockManualToggle").hidden = streamlabs || Boolean(state.dockAdded);
-    text("dockLinkMasked", maskedLink(state.dock?.link));
-    $("delayOverlayLink").hidden = !enabled || !state.snap?.overlay_url;
-    text("delayOverlayLink", maskedLink(state.snap?.overlay_url));
-    $("copyDockLink").disabled = !state.dock;
-    $("copyStreamlabsDock").disabled = !state.dock;
-    for (const button of document.querySelectorAll("[data-dock-look]"))
-      button.setAttribute("aria-pressed", String(button.dataset.dockLook === state.dockLook));
+    $("chatLinkRow").hidden = !state.chatOverlayOn;
+    for (const dock of Object.values(docks)) {
+      // Streamlabs has no docks: there the button copies the link for a browser window.
+      const added = !streamlabs && Boolean(state[dock.added]);
+      $(dock.add).disabled = dockBusy || !state.dock || added;
+      $(dock.add).classList.toggle("added", added);
+      text(dock.add, t(streamlabs ? "Copy link" : added ? "Added" : "Add to OBS"));
+      // Once the dock is in OBS, its link is all the pop-up still has to offer.
+      text(dock.manual, t(streamlabs || added ? "Dock link" : "Add it yourself"));
+    }
+    text("dockManualLink", maskedLink(docks[manualDock].link()));
+    $("copyDockManual").disabled = !state.dock;
+    $("newDockLink").disabled = !state.dock;
+    $("dockLook").value = state.dockLook;
+    for (const button of document.querySelectorAll("[data-viewers-show]"))
+      button.setAttribute("aria-pressed", String(button.dataset.viewersShow === state.viewersShow));
     renderChatSources();
+    renderSamples();
   }
   // On-stream chat reaches every enabled output, so it follows their platform rules. The
   // backend enforces the same policy; this only explains it and edits the selection.
   function renderChatSources() {
-    const on = Boolean(state.chatOverlayOn);
     const settings = state.chatSettings || defaultChatSettings();
     const policy = state.streamPolicy || { allowed: [], outputs: [], twitch_rule: false, mixed_on_twitch: false, tiktok_reach_risk: false };
-    const connected = new Set((state.providers || []).filter((p) => p.channel).map((p) => p.source));
-    // What shows on stream only matters while chat is on stream; it stays visible but rests.
-    const filters = $("surfaceFilters"), resting = filterSurface === "on_stream" && !on;
-    filters.classList.toggle("resting", resting);
-    filters.inert = resting;
-    const sourceNotes = [];
-    if (policy.twitch_rule) sourceNotes.push(t("Others off while Twitch's rules apply"));
-    const sourceRows = $("chatSourceRows");
-    for (const platform of ["twitch", "youtube", "tiktok", "kick"]) {
-      const selected = settings.on_stream_sources?.[platform] !== false;
-      const blocked = policy.twitch_rule && platform !== "twitch";
-      let row = sourceRows.querySelector(`[data-source="${platform}"]`);
-      if (!row) {
-        row = button("", "", () => saveChatSettings((next) => {
-          next.on_stream_sources = { ...(next.on_stream_sources || {}) };
-          const turningOn = next.on_stream_sources[platform] === false;
-          next.on_stream_sources[platform] = turningOn;
-          // Following Twitch's rule, choosing Twitch clears the others so the selection says
-          // what viewers will actually see.
-          if (turningOn && platform === "twitch" && state.streamPolicy?.twitch_rule)
-            for (const other of ["youtube", "tiktok", "kick"]) next.on_stream_sources[other] = false;
-        }));
-        row.dataset.source = platform;
-        row.dataset.platform = platform;
-        row.append(platformMark(platform), node("span", "", labels[platform]));
-        sourceRows.append(row);
-      }
-      if (!blocked && !connected.has(platform)) sourceNotes.push(t("{platform}: Not connected", { platform: labels[platform] }));
-      // Each chip says why it shows nothing: a blocked or unconnected platform is named in its label and title.
-      const reason = blocked ? t("Off while Twitch's rules apply") : connected.has(platform) ? "" : t("Not connected");
-      const name = t("Show {platform} chat on stream", { platform: labels[platform] });
-      row.setAttribute("aria-label", reason ? name + " · " + reason : name);
-      row.title = reason;
-      row.classList.toggle("unavailable", Boolean(reason));
-      row.setAttribute("aria-pressed", String(selected && !blocked));
-      row.disabled = blocked || chatBusy;
+    const viewersChoice = document.querySelector(`[data-viewers-show="${state.viewersShow}"]`);
+    for (const [id, summary] of [["chatDockSummary", surfaceSummary(settings, "dock")],
+      ["viewersDockSummary", viewersChoice?.textContent || ""], ["chatOnStreamSummary", surfaceSummary(settings, "on_stream")]]) {
+      text(id, summary); $(id).title = summary;
     }
-    $("chatSourcesNote").hidden = !sourceNotes.length;
-    text("chatSourcesNote", sourceNotes.join(" · "));
-    const notes = [], host = $("chatPolicyNotes");
-    const existing = key => [...host.children].find(child => child.dataset.note === key);
-    // Each platform rule is one settings row; its warning, when there is one, is the row's second line.
-    const switchNote = (title, value, change, warning, tileName) => {
-      title = t(title);
-      let row = existing(title);
-      if (!row) {
-        row = node("div", "item s");
-        row.dataset.note = title;
-        const copy = node("div", "grow"), line = node("p", "row-note warn note-warn");
-        line.append(icon("triangle-alert"), node("span"));
-        copy.append(node("h3", "", title), line);
-        const toggle = button("", "switch", () => saveChatSettings(change));
-        toggle.setAttribute("role", "switch");
-        toggle.setAttribute("aria-label", title);
-        row.append(rowTile(tileName), copy, toggle);
-      }
-      const line = row.querySelector(".note-warn");
-      line.lastChild.textContent = warning ? t(warning) : "";
-      line.hidden = !warning;
-      row.querySelector("button").setAttribute("aria-checked", String(value));
-      row.querySelector("button").disabled = chatBusy;
-      notes.push(row);
-    };
-    if (policy.outputs.includes("twitch"))
-      switchNote(
-        "Twitch chat only",
-        settings.follow_twitch_rules !== false,
-        (next) => { next.follow_twitch_rules = next.follow_twitch_rules === false; },
-        policy.mixed_on_twitch ? "Other platforms' chat will appear in your Twitch video. You're responsible for anything it shows." : "",
-        "shield",
-      );
-    if (policy.outputs.includes("tiktok"))
-      switchNote(
-        "Hide platform logos on stream",
-        Boolean(settings.hide_marks_on_stream),
-        (next) => { next.hide_marks_on_stream = !next.hide_marks_on_stream; },
-        policy.tiktok_reach_risk ? "TikTok may show your LIVE to fewer people when it points viewers to other platforms." : "",
-        "eye-off",
-      );
-    for (const child of [...host.children]) if (!notes.includes(child)) child.remove();
-    notes.forEach((child, index) => { if (host.children[index] !== child) host.insertBefore(child, host.children[index] || null); });
+    const onStream = filterSurface === "on_stream", sourceOn = streamSourceOn(settings, filterPlatform);
+    $("streamSourceRow").hidden = !onStream;
+    text("streamSourceLabel", t("Show {platform} chat on stream", { platform: labels[filterPlatform] }));
+    $("streamSourceToggle").setAttribute("aria-checked", String(sourceOn));
+    $("streamSourceToggle").disabled = chatBusy;
+    // What a platform shows can be chosen before it is turned on, so the checks stay usable.
+    $("chatFilterRows").classList.toggle("quiet", onStream && !sourceOn);
+    for (const choice of $("kindsPlatforms").children)
+      choice.setAttribute("aria-pressed", String(choice.dataset.kindsPlatform === filterPlatform));
+    $("tiktokLinkRow").hidden = !onStream || !state.chatOverlayOn || filterPlatform !== "tiktok";
+    // Mixed chat on a Twitch stream is allowed, with its consequence under the platform rows.
+    $("streamMixedWarn").hidden = !policy.mixed_on_twitch || !state.chatOverlayOn;
+    // TikTok limits pointing viewers elsewhere, so a TikTok output offers hiding the logos.
+    const marksRow = $("hideMarksRow");
+    marksRow.hidden = filterSurface !== "on_stream" || !policy.outputs.includes("tiktok");
+    $("hideMarksToggle").setAttribute("aria-checked", String(Boolean(settings.hide_marks_on_stream)));
+    $("hideMarksToggle").disabled = chatBusy;
+    $("hideMarksWarn").hidden = !policy.tiktok_reach_risk;
   }
   async function setOverlay() {
     try {
       await invoke("set_overlay", { enabled: !state.snap?.overlay_enabled });
-      await refresh();
+      text("overlayError", "");
+      await refresh(true);
     } catch (e) {
       text("overlayError", errorText(e));
     }
   }
+  const FELL_BEHIND = "Mora fell behind, so viewers are a little further behind. Set the delay again to correct it.";
   function renderHealth() {
     const runtime = state.snap?.runtime;
     if (runtime) {
@@ -2330,10 +2666,8 @@
       const logIssue = !logging || logging.state === "unavailable" ? t("Log file unavailable.")
         : logging.state === "writing" && logging.dropped_records
           ? translatedCount(logging.dropped_records, "{count} log line skipped.", "{count} log lines skipped.") : "";
-      text("diagnosticMode", [runtime.mode === "debug" ? t("Debug build.") : "", logIssue,
-        t("Known credentials are removed. Review output names, hosts and error details before sharing.")].filter(Boolean).join(" "));
-      // The privacy note stays the Copy button's description; it shows only beside a build or log issue.
-      $("diagnosticMode").classList.toggle("sr", runtime.mode !== "debug" && !logIssue);
+      // Report a problem's own pop-up says what the report leaves out.
+      text("diagnosticMode", [runtime.mode === "debug" ? t("Debug build.") : "", logIssue].filter(Boolean).join(" "));
       $("diagnosticMode").title = t("Build {id} · {reason}", { id: runtime.build_id, reason: t(runtime.reason.replaceAll("-", " ")) });
     }
     if (state.view !== "health") return;
@@ -2343,104 +2677,100 @@
       s.error ||
       (inputRows().some(i => i.error) ? "An input needs attention. See its recovery message below." : "") ||
       (!s.broadcasting
-        ? "Waiting for your stream."
+        ? "Waiting for your stream"
+        : s.lowered_to_ms != null
+          ? "Your bitrate is too high for the delay you chose, so Mora lowered it for this stream. Set your bitrate to 8,000 kbps or less."
         : rate > state.rateWarnBytes
-          ? "Your stream is above Twitch's 8.5 Mbps limit. Set your bitrate to 8000 kbps or less."
+          ? "Your stream is above Twitch's 8.5 Mbps limit. Set your bitrate to 8,000 kbps or less."
           : s.forced_cuts
             ? "Mora had to shorten the delay during this broadcast. A lower bitrate leaves room for longer delays."
             : s.timing_resets
-              ? "Mora fell behind, so viewers are a little further behind. Set the delay again to correct it."
+              ? FELL_BEHIND
               : s.dropped_total || s.catch_up_skips_total
                 ? "An output dropped or skipped video during this broadcast. See History."
-                : (s.destinations || []).some(d => d.enabled && (d.error || ["retrying", "reconnecting"].includes(d.state)))
+                : (s.destinations || []).some(needsAttention)
                   ? "An output needs attention. See its recovery message below."
-                : (s.destinations || []).some(d => d.enabled && inputWaiting(d)) ? "Some outputs are waiting for their input." : "");
-    text("healthNowSummary", nativeMessage(notice || "Everything is running normally."));
+                : (s.destinations || []).some(d => d.enabled && inputWaiting(d)) ? "Some outputs are waiting for their input" : "");
+    text("healthNowSummary", nativeMessage(notice || "Everything is running normally"));
     // An all-clear needs no sentence; a problem leads the page.
-    $("healthNowSummary").hidden = !notice;
+    // Before a stream each row already says it waits.
+    $("healthNowSummary").hidden = !notice || notice === "Waiting for your stream";
     // Falling behind is corrected by setting the delay again, so offer that here (PA-3).
     const reset = applied();
-    $("healthReset").hidden = !notice || notice !== "Mora fell behind, so viewers are a little further behind. Set the delay again to correct it." || !(reset > 0);
+    $("healthReset").hidden = notice !== FELL_BEHIND || !(reset > 0);
     text("healthReset", reset % 60 === 0 && reset >= 60
       ? t("Set {minutes} min again", { minutes: reset / 60 })
       : t("Set {seconds} s again", { seconds: reset }));
-    // One row anatomy in every Health list: identity, name, at most one line under it (a problem
-    // in warning colour, else a muted detail), then the state.
-    const healthRow = (lead, name, { problems = [], detail = "", mono = false, status, stateKey, warn = false }) => {
-      const row = node("div", "item s health-row"), body = node("div", "grow");
-      const title = node("h3", "health-output-name", name);
-      title.title = name;
-      const problem = problems.filter(Boolean).join(" · ");
-      const line = node("p", problem ? "sub health-line output-error warn" : mono ? "sub health-line mono" : "sub health-line", problem || detail);
-      // A mono detail is a channel name or a measurement: never translated.
-      if (!problem && mono) line.translate = false;
-      line.title = problem || detail;
-      body.append(title);
-      if (problem || detail) body.append(line);
-      const word = node("span", warn ? "output-status warn" : "output-status", status);
-      word.dataset.state = stateKey;
-      row.append(lead, body, word);
-      return row;
-    };
     const inputs = inputRows();
     const inputRate = (orientation) => Number(inputs.find(i => i.orientation === orientation)?.input_bytes_per_sec ?? (orientation === "landscape" ? rate : 0)) || 0;
     const shownInputs = inputs.length ? inputs : [{orientation:"landscape", connected:false, state:"waiting"}, {orientation:"vertical", connected:false, state:"waiting"}];
     const times = n => n === 1 ? t("once") : n === 2 ? t("twice") : t("{number} times", { number: number(n) });
-    $("healthInputStates").replaceChildren(...shownInputs.map(i => {
-      const live = i.connected || i.state === "ending";
+    const rateMark = "\u2063";
+    const inputPanels = shownInputs.map((i) => {
+      const live = i.connected || i.state === "ending", used = inputUsed(i), measured = live && inputRate(i.orientation);
       const quality = [i.forced_cuts ? t("Delay shortened {times}", { times: times(i.forced_cuts) }) : "",
-        i.timing_resets ? t("fell behind {times} (+{seconds} s)", { times: times(i.timing_resets), seconds: decimal.format(i.timing_reset_ms / 1000) }) : "",
-        i.connected && i.gop_ms > 4000 ? t("Keyframes every {seconds} s", { seconds: decimal.format(i.gop_ms / 1000) }) : ""].filter(Boolean).join(" · ");
-      const used = inputUsed(i);
-      const status = i.error ? "Needs attention" : i.connected ? "Receiving" : i.state === "ending" ? "Ending" : !used ? "Not used" : "Waiting";
-      return healthRow(tile(null, i.orientation === "vertical" ? "smartphone" : "monitor"), inputName(i.orientation), {
-        problems: [i.error ? nativeMessage(i.error) : "", quality],
-        // The input carries the bitrate: Mora never re-encodes, so every output sends the same.
-        detail: live && inputRate(i.orientation) ? t("{rate} kbps", { rate: kbps(inputRate(i.orientation)) }) : "",
-        mono: true,
-        status: t(status), stateKey: i.error ? "error" : i.connected ? "connected" : i.state === "ending" ? "ending" : used ? "waiting" : "off",
-        warn: Boolean(i.error || quality),
-      });
-    }));
-    const outputRows = s.destinations || [];
-    $("healthOutputsTitle").parentElement.hidden = !outputRows.length;
-    // An output's line appears only for a problem: its recovery message, drops or skips.
-    $("healthOutputs").replaceChildren(
-      ...outputRows.map((d) => healthRow(tile(d.service), d.name, {
-        problems: [outputProblem(d, "health"),
-          d.enabled && d.dropped ? t("{count} dropped", { count: number(d.dropped) }) : "",
-          d.enabled && d.catch_up_skips ? t("skipped ahead {times}", { times: times(d.catch_up_skips) }) : ""],
-        status: t(outputState(d)), stateKey: outputState(d).toLowerCase(),
-        warn: Boolean(d.error),
-      })),
-    );
-    // Chats sit beside outputs so a chat that is waiting (TikTok before its LIVE starts) is visible here too.
-    const chats = chatSources.map((source) => state.providers?.find((p) => p.source === source)).filter(configured);
-    $("healthChatsTitle").parentElement.hidden = !chats.length;
-    $("healthChats").replaceChildren(...chats.map((p) => {
-      const off = Boolean(state.chatSettings?.disabled_sources?.[p.source]);
-      const connected = !off && p.state === "connected";
-      return healthRow(tile(p.source), labels[p.source], {
-        detail: connected ? p.channel || "" : off ? "" : nativeMessage(p.message || p.state),
-        mono: connected,
-        status: t(off ? "Off" : connected ? "Connected" : "Waiting"),
-        stateKey: off ? "off" : connected ? "connected" : "waiting",
-        warn: !off && !connected,
-      });
-    }));
+        i.timing_resets ? t("Mora fell behind {times} (+{seconds} s)", { times: times(i.timing_resets), seconds: decimal.format(i.timing_reset_ms / 1000) }) : "",
+        i.connected && i.gop_ms > KEYFRAME_MAX_MS ? t("Keyframes every {seconds} s", { seconds: decimal.format(i.gop_ms / 1000) }) : ""].filter(Boolean).join(" · ");
+      const status = t(i.error ? "Needs attention" : i.connected ? "Receiving" : i.state === "ending" ? "Ending" : !used ? "Not used" : "Waiting");
+      const panel = node("div", "health-input"), warn = Boolean(i.error || quality);
+      panel.dataset.orientation = i.orientation;
+      // The input carries the bitrate: Mora never re-encodes, so every output sends the same.
+      const figure = node("p", measured ? "health-rate num" : "health-rate none");
+      if (measured) {
+        const [before, after] = t("{rate} kbps", { rate: rateMark }).split(rateMark).map((part) => part.trim());
+        figure.append(before && node("small", "", before + " "), kbps(measured), after && node("small", "", " " + after));
+      } else figure.textContent = status;
+      panel.append(figure, node("h2", "", inputName(i.orientation)));
+      if (measured) {
+        const word = node("p", warn ? "output-status warn" : "output-status", status);
+        word.dataset.state = i.error ? "error" : i.connected ? "connected" : "ending";
+        panel.append(word);
+      }
+      const problem = [i.error ? nativeMessage(i.error) : "", quality].filter(Boolean).join(" · ");
+      if (problem) panel.append(node("p", "health-problem warn", problem));
+      return panel;
+    });
+    if (inputPanels.length !== $("healthInputStates").childElementCount || inputPanels.some((panel, index) => !panel.isEqualNode($("healthInputStates").children[index])))
+      $("healthInputStates").replaceChildren(...inputPanels);
+    const word = (label, stateKey, warn) => {
+      const el = node("span", warn ? "output-status warn" : "output-status", label);
+      el.dataset.state = stateKey;
+      return el;
+    };
+    // One row for each output, with its platform's chat beside it; a chat without an output has its own row.
+    const chats = new Map(chatSources.map((source) => [source, state.providers?.find((p) => p.source === source)]).filter(([, p]) => configured(p)));
+    const chatCell = (source) => {
+      const p = chats.get(source);
+      if (!p) return { cell: node("span", "none", "–"), note: "" };
+      chats.delete(source);
+      const off = Boolean(state.chatSettings?.disabled_sources?.[source]), connected = !off && p.state === "connected";
+      const label = t(off ? "Off" : connected ? "Connected" : "Waiting"), why = connected || off ? "" : nativeMessage(p.message || p.state);
+      return { cell: word(label, off ? "off" : connected ? "connected" : "waiting", !off && !connected), note: why === label ? "" : why };
+    };
+    const healthRow = (lead, name, output, chat, problem = "") => ({ lead, name, note: [problem, chat.note].filter(Boolean).join(" · "), warn: Boolean(problem || chat.note), cells: [output, chat.cell] });
+    const platforms = (s.destinations || []).map((d) => healthRow(tile(d.service), d.name,
+      word(t(outputState(d)), outputState(d).toLowerCase(), needsAttention(d)), chatCell(d.service),
+      // A line appears only for a problem: the recovery message, drops or skips.
+      [outputProblem(d, "health"),
+        d.enabled && d.dropped ? t("{count} dropped", { count: number(d.dropped) }) : "",
+        d.enabled && d.catch_up_skips ? t("jumped ahead to catch up {times}", { times: times(d.catch_up_skips) }) : ""].filter(Boolean).join(" · ")));
+    for (const source of [...chats.keys()]) platforms.push(healthRow(tile(source), labels[source], node("span", "none", "–"), chatCell(source)));
+    $("healthPlatforms").hidden = !platforms.length;
+    showMatrix($("healthPlatforms"), [t("Output"), t("Chat")], platforms);
   }
   async function refreshHistory() {
     try {
       history = await invoke("health_events");
       renderHistory();
     } catch {
-      text(
-        "historyCount",
-        t("Could not read history. Open History again to retry."),
-      );
+      historyNote(t("Could not read history. Open History again to retry."));
     }
   }
   let historyExpanded = false;
+  const HISTORY_DELAY_DETAIL = {
+    "Delay {from} s → {to} s. Viewers replayed {seconds} s.": "{from} s → {to} s. Viewers replayed {seconds} s.",
+    "Delay {from} s → {to} s. Viewers skipped {seconds} s.": "{from} s → {to} s. Viewers skipped {seconds} s.",
+  };
   function renderHistory() {
     if (state.view !== "health") return;
     const grouped = [];
@@ -2449,36 +2779,48 @@
       if (previous && previous.kind === event.kind && previous.subject === event.subject && previous.detail === event.detail && JSON.stringify(previous.fields) === JSON.stringify(event.fields)) { previous.count++; previous.at_ms = Math.max(previous.at_ms, event.at_ms); }
       else grouped.push({ ...event, count: 1 });
     }
-    const visible = (historyExpanded ? grouped : grouped.slice(-6)).reverse();
-    // Each event is a row: what happened, when, and a dot for whether viewers were affected.
-    const eventTone = { up: "good", delay: "", down: "warn", drop: "warn", cut: "warn", skip: "warn", reset: "warn" };
+    // Newest first, as Rust sends them.
+    const visible = historyExpanded ? grouped : grouped.slice(0, 10);
+    // When, who (an output, or Mora's own delay and buffer) and what, in warning colour when viewers were affected.
+    const warnKinds = new Set(["down", "drop", "cut", "skip", "reset"]);
+    const services = new Map((state.snap?.destinations || []).map((d) => [d.id, d.service]));
+    const today = new Date().toDateString();
+    const clock = new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" });
+    const dated = new Intl.DateTimeFormat(language, { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const repeats = (n) => n === 2 ? t("twice") : t("{number} times", { number: number(n) });
     $("healthEvents").replaceChildren(...visible.map(event => {
-      const row = node("div", "item history-row"), body = node("div", "grow");
-      const detail = t(event.detail || "", event.fields || {});
-      body.append(node("p", "history-what", (event.subject ? event.subject + " · " : "") + detail + (event.count > 1 ? " ×" + number(event.count) : "")),
-        node("time", "sub num", new Date(event.at_ms).toLocaleTimeString(language)));
-      const dot = node("span", "dot " + (eventTone[event.kind] || ""));
-      dot.setAttribute("aria-hidden", "true");
-      row.append(body, dot);
+      const row = node("div", "history-row");
+      // Mora's own events are named for what they concern: the delay, or Mora for a buffer cut.
+      const relay = !event.subject, cut = relay && event.kind === "cut";
+      const lead = relay ? tile(null, cut ? "scissors" : "timer") : tile(services.get(event.destination_id) || null);
+      const name = cut ? "Mora" : relay ? t("Delay") : event.subject;
+      const title = node("h3", "", name);
+      title.title = name;
+      if (cut) title.translate = false;
+      // Under the Delay title, a delay change drops its leading "Delay".
+      const template = HISTORY_DELAY_DETAIL[event.detail] || event.detail || "";
+      const said = t(template, event.fields || {});
+      const detail = event.count > 1 ? said.replace(/\.$/, "") + " · " + repeats(event.count) : said;
+      const line = node("p", warnKinds.has(event.kind) ? "warn" : "", detail);
+      line.title = detail;
+      const at = new Date(event.at_ms);
+      const when = node("time", "history-time num", (at.toDateString() === today ? clock : dated).format(at));
+      when.dateTime = at.toISOString();
+      row.append(when, lead, title, line);
       return row;
     }));
-    $("historyShowAll").hidden = historyExpanded || grouped.length <= 6;
-    text("historyCount", history.length ? t("Showing {shown} of {groups} ({events}).", {
-      shown: number(visible.length), groups: translatedCount(grouped.length, "{count} event group", "{count} event groups"),
-      events: translatedCount(history.length, "{count} event", "{count} events"),
-    }) : t("No events recorded yet."));
+    const hidden = grouped.length - visible.length;
+    $("historyShowAll").hidden = !hidden;
+    text("historyShowAll", t("Show all {count}", { count: number(grouped.length) }));
+    historyNote(history.length ? "" : t("No events recorded yet"));
+  }
+  function historyNote(message) {
+    $("historyCount").hidden = !message;
+    if (message) $("historyCount").textContent = message;
   }
   function selectHealth(id, focus = false) {
-    const chosen = $(id), changed = chosen.getAttribute("aria-selected") !== "true";
-    for (const tab of [$("tabNow"), $("tabLastStream"), $("tabHistory")]) {
-      const on = tab.id === id;
-      tab.setAttribute("aria-selected", String(on));
-      tab.tabIndex = on ? 0 : -1;
-      $(tab.getAttribute("aria-controls")).hidden = !on;
-      if (on && focus) tab.focus();
-    }
-    moveIndicator(chosen.parentElement, chosen);
-    if (changed) reveal($(chosen.getAttribute("aria-controls")));
+    chooseTab(id, focus);
+    renderLastStreamActions();
     if (id === "tabHistory") void refreshHistory();
     if (id === "tabLastStream") void refreshLastStream();
   }
@@ -2487,12 +2829,76 @@
       ? value.replace(KEY_CODE, "$1").replace(DIGIT_CODE, "$1")
       : t("Set key");
   }
+  // The keyboard above the list: each shortcut's key says what it does, and pointing at a
+  // shortcut shows the keys held with it.
+  const KEYBOARD = [
+    [["Backquote", "`"], ...[..."1234567890"].map((n) => ["Digit" + n, n]), ["Minus", "-"], ["Equal", "="], ["Backspace", "Back", 2]],
+    [["Tab", "Tab", 1.5], ...[..."QWERTYUIOP"].map((n) => ["Key" + n, n]), ["BracketLeft", "["], ["BracketRight", "]"], ["Backslash", "\\", 1.5]],
+    [["CapsLock", "Caps", 1.75], ...[..."ASDFGHJKL"].map((n) => ["Key" + n, n]), ["Semicolon", ";"], ["Quote", "'"], ["Enter", "Enter", 2.25]],
+    [["Shift", "Shift", 2.25], ...[..."ZXCVBNM"].map((n) => ["Key" + n, n]), ["Comma", ","], ["Period", "."], ["Slash", "/"], ["", "Shift", 2.75]],
+    [["Ctrl", "Ctrl", 1.25], ["Super", "Win", 1.25], ["Alt", "Alt", 1.25], ["Space", "", 6.25], ["", "Alt", 1.25], ["", "Fn", 1.25], ["", "Menu", 1.25], ["", "Ctrl", 1.25]],
+  ];
+  const FUNCTION_KEYS = [["Escape", "Esc", 1.5], ...Array.from({ length: 12 }, (_, i) => ["F" + (i + 1), "F" + (i + 1), 1.125])];
+  let pointedShortcut = null;
+  function renderKeyboard() {
+    if (!$("shortcutsDialog").open || !changedSince("keyboard", [shortcuts, pointedShortcut, recording])) return;
+    const legends = { add: "30 s", p60: "60 s", p120: "2 min", remove: "Live", ahead10: "−10 s", ahead30: "−30 s" };
+    const owners = new Map(Object.entries(shortcuts).filter(([, value]) => value).map(([action, value]) => [value.split("+").at(-1), action]));
+    const shown = recording ? null : shortcuts[pointedShortcut] ? pointedShortcut : Object.keys(shortcuts).find((action) => shortcuts[action]);
+    const held = shown ? shortcuts[shown].split("+").slice(0, -1) : [];
+    $("keyboardPicture").replaceChildren(...[FUNCTION_KEYS, ...KEYBOARD].map((keys, line) => {
+      const row = node("div", line ? "" : "keys-f");
+      row.append(...keys.map(([code, label, width]) => {
+        const owner = owners.get(code), key = node("span", owner ? (owner === shown ? "set hot" : "set") : held.includes(code) ? "held" : "", label);
+        if (width) key.style.setProperty("--u", width);
+        if (owner) key.append(node("small", "", t(legends[owner])));
+        return key;
+      }));
+      return row;
+    }));
+  }
+  // Back up, Restore and Delete all data run one at a time and report where they were chosen.
+  const APPEARANCE_KEYS = ["mora.appearance", "mora.accent", "mora.accentCustom", "mora.themeCustom", "mora.darkTheme"];
+  const DATA_BUTTONS = ["deleteBackUp", "backUpSettings", "openRestore", "openDeleteData", "chooseBackup", "confirmDeleteData"];
+  let dataBusy = false;
+  // Restore and Delete all data stop Mora, so they wait for the broadcast to end.
+  function renderDataButtons() {
+    const live = Boolean(state.snap?.broadcasting);
+    for (const id of DATA_BUTTONS) $(id).disabled = dataBusy || (live && !["backUpSettings", "deleteBackUp"].includes(id));
+    text("dataHint", live ? t("Stop broadcasting to restore or delete") : "");
+  }
+  // `work` answers true when Mora is about to restart or close, which keeps everything locked.
+  async function withData(status, work) {
+    if (dataBusy) return;
+    dataBusy = true;
+    renderDataButtons();
+    text(status, "");
+    let leaving = false;
+    try { leaving = await work(); }
+    catch (error) { text(status, errorText(error)); }
+    dataBusy = Boolean(leaving);
+    renderDataButtons();
+  }
+  // "Ctrl+Alt+D" as three key caps; the plus signs stay for screen readers.
+  const keyCaps = (label) => label.split(/\+(?=.)/).flatMap((key, index) => [...(index ? [node("span", "sr", "+")] : []), node("kbd", "", key)]);
+  // General lists the shortcuts that have a key; pressing one opens where it is changed.
+  function renderShortcutRows() {
+    const set = Object.keys(shortcutIds).filter((action) => shortcuts[action]);
+    if (!changedSince("shortcutRows", set.map((action) => shortcuts[action]).concat(set))) return;
+    $("shortcutRows").replaceChildren(...(set.length ? set.map((action) => {
+      const key = button("", "keyfield", () => $("openShortcuts").click()), name = t(shortcutNames[action]);
+      key.setAttribute("aria-haspopup", "dialog");
+      key.append(...keyCaps(shortcutLabel(shortcuts[action])));
+      key.setAttribute("aria-label", t("{label}: {value}", { label: name, value: key.textContent }));
+      return settingLine(name, key);
+    }) : [settingLine(t("None set"), node("span"))]));
+  }
   function renderSettings() {
     locale.restartState(state.snap?.restart_blocker || (state.snap?.broadcasting ? "Restart after the broadcast ends." :
       state.update?.phase === "installing" ? "Restart after the update finishes." : ""));
     if (state.view !== "settings") return;
     if (state.alerts) {
-      $("alertEnabled").setAttribute("aria-checked", String(state.alerts.enabled));
+      for (const id of ["alertEnabled", "alertEnabledHere"]) $(id).setAttribute("aria-checked", String(state.alerts.enabled));
       $("alertOptions").inert = !state.alerts.enabled;
       document.querySelectorAll("[data-alert]").forEach(button => button.disabled = !state.alerts.enabled);
       document.querySelectorAll("[data-alert]").forEach((button) => button.setAttribute("aria-checked", String(state.alerts[button.dataset.alert])));
@@ -2505,36 +2911,34 @@
       $("startWithWindows").setAttribute("aria-checked", String(prefs.startWithWindows));
       $("startMinimised").setAttribute("aria-checked", String(prefs.startWithWindows && prefs.startMinimised));
       $("startMinimised").disabled = !prefs.startWithWindows;
-      $("startMinimisedHint").hidden = prefs.startWithWindows;
+      $("startMinimisedRow").hidden = !prefs.startWithWindows;
+      $("closeToTrayHint").hidden = !prefs.closeToTray;
     }
-    document.querySelectorAll("[data-longest]").forEach((el) => {
-      el.setAttribute(
-        "aria-pressed",
-        String(Number(el.dataset.longest) === state.max),
-      );
-      el.disabled = Boolean(state.snap?.broadcasting) || state.update.blocking;
-    });
+    $("shortcutSound").setAttribute("aria-checked", String(state.shortcutSound));
+    renderDataButtons();
+    $("longestDelay").value = String(state.max);
+    $("longestDelay").disabled = Boolean(state.snap?.broadcasting) || state.update.blocking;
     text(
       "longestHint",
       state.snap?.broadcasting
-        ? t("Stop broadcasting to change this.")
+        ? t("Locked on air")
         : "",
     );
     for (const action of Object.keys(shortcutIds)) {
       const el = $(shortcutIds[action]);
-      el.textContent =
-        recording === action
-          ? t("Press keys · Esc cancels")
-          : shortcutLabel(shortcuts[action]);
+      const label = recording === action ? t("Press keys · Esc cancels") : shortcutLabel(shortcuts[action]);
+      if (el.textContent !== label) el.replaceChildren(...(recording === action || !shortcuts[action] ? [label] : keyCaps(label)));
       el.classList.toggle("recording", recording === action);
       // An unset shortcut is an empty key cap ("Set key"); only a set key offers ×.
       el.classList.toggle("empty", recording !== action && !shortcuts[action]);
       document.querySelector(`[data-clear-shortcut="${action}"]`).hidden = !shortcuts[action];
     }
+    renderShortcutRows();
+    renderKeyboard();
     const phase = state.update.phase;
     const messages = {
       idle: "Checking for updates…",
-      disabled: "Updates are off in development builds.",
+      disabled: "Updates are off in development builds",
       checking: "Checking for updates…",
       uptodate: "Up to date",
       offline: "Could not check. Retrying automatically.",
@@ -2546,52 +2950,44 @@
     const version = String(state.update.version || "").trim();
     if (phase === "deferred" && !state.snap?.broadcasting) {
       text("updateState", version
-        ? t("Version {version} is ready to install.", { version })
-        : t("Ready to install."));
+        ? t("Version {version} is ready to install", { version })
+        : t("Ready to install"));
     } else if (phase === "deferred" && version) {
-      text("updateState", t("Version {version} installs after you stop broadcasting.", { version }));
+      text("updateState", t("Version {version} installs after you stop broadcasting", { version }));
     } else text("updateState", t(messages[phase] || "Checking for updates…"));
     $("updateState").dataset.state = phase === "uptodate" ? "connected" : ["deferred", "offline", "error"].includes(phase) ? "waiting" : "off";
-    $("installUpdate").hidden = !["deferred", "error"].includes(phase);
+    // Install shows only while it can run: never during a broadcast.
+    $("installUpdate").hidden = !["deferred", "error"].includes(phase) || Boolean(state.snap?.broadcasting);
     $("installUpdate").disabled =
       Boolean(state.snap?.broadcasting) ||
       state.update.blocking ||
       !["deferred", "error"].includes(phase);
   }
-  function applyUpdate(update) {
-    if (JSON.stringify(update) === JSON.stringify(state.update)) return;
-    const was = state.update.blocking;
-    state.update = update || { phase: "idle", blocking: false };
-    const blocked = Boolean(state.update.blocking);
+  // Installing an update and a slow close take the window over: the navigation and broadcast
+  // controls wait, and the window stays movable and minimisable.
+  function takeOver(title, detail) {
+    const blocked = Boolean(title), was = !$("updateModal").hidden;
     $("updateModal").hidden = !blocked;
     $("main").inert = blocked;
-    // The window stays movable, minimisable and closable during an install; only the
-    // navigation and broadcast controls wait.
     $("navigation").inert = blocked;
     document.querySelector("#topBar .status").inert = blocked;
     if (blocked) {
-      if (notesDialog.open) notesDialog.close();
-      text(
-        "umTitle",
-        t(state.update.phase === "installing"
-          ? "Updating Mora"
-          : "A new version is required"),
-      );
-      text(
-        "umSub",
-        t(state.update.phase === "installing"
-          ? "Installing and restarting…"
-          : "Downloading the required update…"),
-      );
-      const pct = Math.max(0, Math.min(100, Number(state.update.pct) || 0));
-      text("umPct", pct + "%");
-      $("umFill").style.width = pct + "%";
-      $("umFill").parentNode.setAttribute("aria-valuenow", pct);
+      // An open pop-up sits above this screen and would stay usable.
+      for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+      text("umTitle", title);
+      text("umSub", detail);
       if (!was) {
         restoreFocus = document.activeElement;
         $("updateModal").focus();
       }
     } else if (was) restoreFocus?.focus();
+  }
+  function applyUpdate(update) {
+    if (JSON.stringify(update) === JSON.stringify(state.update)) return;
+    state.update = update || { phase: "idle", blocking: false };
+    // Only an install blocks (main.rs phase_blocks); a download runs in the background.
+    if (state.update.blocking) takeOver(t("Updating Mora"), t("Installing and restarting…"));
+    else takeOver();
     renderSettings();
     renderTop();
     renderLive();
@@ -2619,52 +3015,31 @@
     text("obsSceneSubmit", t(settings.enabled ? "Save" : "Connect"));
     $("obsSceneStop").hidden = !settings.enabled;
     $("obsScenePassword").placeholder = t(settings.enabled ? "Empty keeps the saved one" : "Only if OBS uses one");
-    if ($("obsSceneEditor").hidden) $("obsScenePort").value = String(settings.port || 4455);
+    if (!obsSceneDialog.open) $("obsScenePort").value = String(settings.port || 4455);
   }
-
-  // The connection form opens in place of its checklist row, so Setup never has to scroll.
+  // The OBS connection has its own pop-up; closing it goes back to the steps it came from.
+  const obsSceneDialog = $("obsSceneDialog");
   function openObsEditor(focus) {
     $("obsScenePort").value = String(state.obs?.settings?.port || 4455);
     text("obsSceneError", "");
-    $("obsRow").hidden = true;
-    $("obsSceneEditor").hidden = false;
-    $("obsSceneEdit").setAttribute("aria-expanded", "true");
-    reveal($("obsSceneEditor"), 0);
-    $(focus).focus();
+    verticalDialog.close();
+    obsSceneDialog.showModal();
+    focusField($(focus));
   }
-  function closeObsEditor() {
-    $("obsSceneEditor").hidden = true;
-    $("obsRow").hidden = false;
-    $("obsSceneEdit").setAttribute("aria-expanded", "false");
+  obsSceneDialog.addEventListener("close", () => {
     $("obsScenePassword").value = "";
-    $("obsSceneEdit").focus();
-  }
-
-  $("obsSceneEdit").addEventListener("click", () => {
-    const open = $("obsSceneEditor").hidden;
-    if (!open) {
-      closeObsEditor();
-      return;
-    }
-    openObsEditor("obsScenePort");
+    reopen(verticalDialog, $("obsSceneEdit"));
   });
+  $("obsSceneEdit").addEventListener("click", () => openObsEditor("obsScenePort"));
   $("obsSceneStop").addEventListener("click", async () => {
     try {
       await invoke("obs_scene_stop");
       state.obs = await invoke("obs_scene_status");
-      closeObsEditor();
+      obsSceneDialog.close();
       renderObsConnection();
-      text("obsSceneError", "");
-      $("obsSceneEdit").focus();
     } catch (error) { text("obsSceneError", errorText(error)); }
   });
-  $("obsSceneCancel").addEventListener("click", closeObsEditor);
-  $("obsSceneEditor").addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeObsEditor();
-    }
-  });
+  $("obsSceneCancel").addEventListener("click", () => dismiss(obsSceneDialog));
   $("obsScenePort").addEventListener("input", () => {
     const digits = $("obsScenePort").value.replace(NON_DIGITS, "").slice(0, 5);
     if (digits !== $("obsScenePort").value) $("obsScenePort").value = digits;
@@ -2685,15 +3060,33 @@
     try {
       await invoke("obs_scene_connect", { port, password });
       state.obs = await invoke("obs_scene_status");
-      closeObsEditor();
+      obsSceneDialog.close();
       renderObsConnection();
-      text("obsSceneError", "");
-      void refreshAitum(true);
+      void refreshAitum();
     } catch (error) { text("obsSceneError", errorText(error)); }
   });
+  // A link to another page closes the pop-up it sits in.
   document
     .querySelectorAll("[data-goto]")
-    .forEach((el) => el.addEventListener("click", () => show(el.dataset.goto)));
+    .forEach((el) => el.addEventListener("click", () => { el.closest("dialog")?.close(); show(el.dataset.goto); }));
+  $("openSend").addEventListener("click", () => {
+    sendDialog.showModal();
+    void checkObsAuto();
+  });
+  $("obsAutoRun").addEventListener("click", setUpObs);
+  $("openVertical").addEventListener("click", openVertical);
+  // Step 2 opens Outputs, and its Add pop-up when there are none yet.
+  $("setupChat").addEventListener("click", () => {
+    const none = !state.providers?.some(configured);
+    selectChat("chatTabMessages");
+    show("chat");
+    if (none && !$("addChat").disabled) $("addChat").click();
+  });
+  $("setupOutputs").addEventListener("click", () => {
+    const none = !(state.snap?.destinations || []).some((d) => d.enabled);
+    show("outputs");
+    if (none && !$("addOutput").disabled) $("addOutput").click();
+  });
   const navButtons = [...document.querySelectorAll("#navigation button")];
   navButtons.forEach((el, i) =>
     el.addEventListener("keydown", (e) => {
@@ -2709,6 +3102,8 @@
       }
     }),
   );
+  $("windowMin").append(icon("minus"));
+  $("windowClose").append(icon("x"));
   $("windowMin").addEventListener("click", () => native?.minimize());
   $("windowClose").addEventListener("click", () => native?.close());
   const closeDialog = $("closeDialog");
@@ -2716,6 +3111,8 @@
   let closing = false;
   function showCloseDialog(detail) {
     if (closing) return;
+    // Asking again replaces an earlier "Close when finished", so Cancel keeps Mora open.
+    state.closeAfterDrain = false;
     const tail = detail?.tail_seconds;
     // After OBS stops, nothing is streaming in: the choice is when to close, not whether to
     // keep streaming.
@@ -2745,13 +3142,13 @@
   TA?.event?.listen?.("mora://close-requested", (event) =>
     showCloseDialog(event.payload),
   );
+  // Ending a TikTok stream can hold the close for several seconds.
+  TA?.event?.listen?.("mora://closing", () => takeOver(t("Closing Mora"), t("Ending your TikTok stream…")));
   closeDialog.addEventListener("close", () => {
     closeFocus?.focus();
     void invoke("close_prompt_state", { open: false }).catch(() => {});
   });
-  closeDialog.addEventListener("cancel", (event) => {
-    if (closing) event.preventDefault();
-  });
+  holdOpen(closeDialog, () => closing);
   const closeButtons = ["confirmClose", "keepStreaming", "closeCancel", "closeWhenDone"];
   async function closeMora() {
     if (closing) return;
@@ -2772,16 +3169,17 @@
   // again cancels it, because a new broadcast is not what the streamer agreed to cut.
   $("closeWhenDone").addEventListener("click", () => {
     state.closeAfterDrain = true;
-    closeDialog.close("finish");
+    closeDialog.close();
     toast(t("Mora closes when viewers have seen the rest."));
-    followCloseAfterDrain();
+    // Read afresh: what the panel holds can be from before OBS stopped.
+    void refresh(true);
   });
   function followCloseAfterDrain() {
     if (!state.closeAfterDrain || !state.snap) return;
     if (!state.snap.broadcasting) {
       state.closeAfterDrain = false;
       void closeMora();
-    } else if (state.snap.obs_connected) {
+    } else if (inputRows().some((input) => input.connected)) {
       state.closeAfterDrain = false;
       toast(t("OBS is sending again, so Mora stays open."));
     }
@@ -2808,7 +3206,6 @@
   );
   $("goLive").addEventListener("click", async () => {
     try {
-      state.stopped = false;
       await ensureReady();
     } catch (e) {
       toast(errorText(e));
@@ -2822,46 +3219,51 @@
       // Only the delayed tail is airing: end it now, keep Mora ready.
       try {
         await invoke("end_broadcast_now");
-        await refresh();
+        await refresh(true);
       } catch (e) {
         toast(errorText(e));
       }
       return;
     }
-    const s = state.snap || {},
-      tail = s.output_started ? Math.round((s.delay_ms || 0) / 1000) : 0;
+    text("stopError", "");
+    stopFocus = document.activeElement;
+    stopDialog.showModal();
+    renderStop();
+    $("keepStream").focus();
+  });
+  // The question follows the stream while it is open, and goes once there is nothing to stop.
+  function renderStop() {
+    if (!stopDialog.open || stopping) return;
+    const s = state.snap || {};
+    if (!s.broadcasting || ending()) { stopDialog.close(); return; }
+    const tail = s.output_started ? Math.round((s.delay_ms || 0) / 1000) : 0;
     text(
       "stopDetail",
       t(tail > 0
         ? "Viewers still see the last {tail} s, then every output ends. Stop streaming in {encoder} too."
         : "Every output ends now. Stop streaming in {encoder} too.", { tail, encoder: state.encoder === "slobs" ? "Streamlabs" : "OBS" }),
     );
-    text("stopError", "");
-    stopFocus = document.activeElement;
-    stopDialog.showModal();
-    $("keepStream").focus();
-  });
+  }
   stopDialog.addEventListener("close", () => stopFocus?.focus());
-  stopDialog.addEventListener("cancel", (event) => {
-    if (stopping) event.preventDefault();
-  });
+  holdOpen(stopDialog, () => stopping);
   $("confirmStop").addEventListener("click", async () => {
     if (stopping) return;
     stopping = true;
-    $("confirmStop").disabled = true;
+    const buttons = ["keepStream", "confirmStop"].map($), focusBack = keepFocus();
+    for (const button of buttons) button.disabled = true;
     try {
-      state.stopped = true;
       await invoke("stop_relay");
+      state.stopped = true;
       state.undo = null;
       state.change = null;
       stopDialog.close();
-      await refresh();
+      await refresh(true);
     } catch (e) {
-      state.stopped = false;
       text("stopError", errorText(e));
     } finally {
       stopping = false;
-      $("confirmStop").disabled = false;
+      for (const button of buttons) button.disabled = false;
+      focusBack();
     }
   });
   const restartMora = () => locale.restart(() => invoke("restart_app"), errorText);
@@ -2900,8 +3302,7 @@
     el.addEventListener("click", () => {
       state.encoder = el.dataset.encoder;
       void savePreferences({ encoder: state.encoder });
-      setDockManual(false);
-      text("dockResult", "");
+      for (const dock of Object.values(docks)) dockSay(dock.result, "");
       renderLive();
       renderSettings();
       renderOverlays();
@@ -2913,6 +3314,8 @@
     ),
   );
   $("showPublish").addEventListener("click", () => { publishShown = !publishShown; renderLive(); });
+  // Closing the pop-up hides the key again, so the next opening never shows it on stream.
+  $("sendDialog").addEventListener("close", () => { publishShown = false; renderLive(); });
   $("copyPublish").addEventListener("click", () =>
     copy(state.snap?.publish_token).catch(() =>
       toast(t("Could not copy the key. Try again.")),
@@ -2943,21 +3346,39 @@
   document.querySelectorAll("[data-service]").forEach((el) =>
     el.addEventListener("click", () => {
       if (outputBusy) return;
-      if (outputService !== el.dataset.service) markOutputChanged();
+      if (outputService !== el.dataset.service) {
+        markOutputChanged();
+        // A message about one platform's form does not carry over to another's.
+        text("outputError", "");
+        // Nor does a key or server: it would be sent to the wrong platform.
+        $("outputKey").value = "";
+        $("outputServer").value = "";
+      }
       outputService = el.dataset.service;
+      outputPicking = false;
       tiktokManual = !managedAvailable();
       $("outputOrientation").value = outputService === "tiktok" && verticalReady() ? "vertical" : "landscape";
       outputFields();
       renderOutputs();
-      if (managedEditor()) void refreshTikTok();
+      if (managedEditor()) { void refreshTikTok(); focusField($("tiktokTitle")); }
+      else focusField(!$("serverField").hidden ? $("outputServer") : $("outputKey"));
     }),
   );
+  $("outputBack").append(icon("chevron-left"));
+  $("outputBack").addEventListener("click", () => {
+    if (outputBusy) return;
+    outputPicking = true;
+    text("outputError", "");
+    outputFields();
+    renderOutputs();
+    focusField($("outputServices").querySelector(`[data-service="${outputService}"]`));
+  });
   $("outputOrientation").addEventListener("change", renderVerticalHint);
-  $("verticalHintSetup").addEventListener("click", () => show("setup"));
+  $("verticalHintSetup").addEventListener("click", () => { if (outputBusy) return; closeOutput(); openVertical(); });
   for (const [id, manual] of [["tiktokAutomatic", false], ["tiktokManual", true]])
     $(id).addEventListener("click", () => {
       if (outputBusy) return;
-      if (tiktokManual !== manual) markOutputChanged();
+      if (tiktokManual !== manual) { markOutputChanged(); text("outputError", ""); }
       tiktokManual = manual; outputRevision++; tiktokActionError = "";
       $("tiktokToken").value = ""; outputFields(); renderOutputs();
       if (managedEditor()) void refreshTikTok();
@@ -2982,49 +3403,41 @@
     openOutput("new", $("addOutput")),
   );
   $("cancelOutput").addEventListener("click", closeOutput);
+  holdOpen(outputDialog, () => outputBusy);
+  outputDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (!outputBusy) closeOutput();
+  });
+  // Each service is a card with its platform tile.
+  for (const card of document.querySelectorAll("[data-service]")) card.prepend(tile(card.dataset.service));
   $("outputEditor").addEventListener("submit", submitOutput);
   $("removeOutput").addEventListener("click", () => {
-    $("outputConfirm").hidden = false;
-    $("keepOutput").focus();
-  });
-  $("keepOutput").addEventListener("click", () => {
-    $("outputConfirm").hidden = true;
-    $("removeOutput").focus();
-  });
-  $("confirmOutputRemove").addEventListener("click", async () => {
+    const id = outputEditing, d = (state.snap?.destinations || []).find((d) => d.id === id);
     if (outputBusy) return;
-    outputBusy = true;
-    renderOutputs();
-    try {
-      await invoke("remove_destination", { id: outputEditing });
-      $("outputKey").value = "";
-      outputDrafts.delete(outputEditing);
-      changedOutputs.delete(outputEditing);
-      closeOutput();
-      await refresh();
-    } catch (e) {
-      await refresh();
-      text("outputError", errorText(e));
-    } finally {
-      outputBusy = false;
-      renderOutputs();
-      if (state.view === "outputs") $(outputEditing === null ? "addOutput" : "confirmOutputRemove").focus();
-    }
+    askRemove(d?.name || $("outputName").value, d?.tiktok ? t("Its settings are deleted from this PC.") : t("Its settings and stream key are deleted from this PC."), () => removeOutput(id));
   });
   makeChatRows();
   $("chatEditor").addEventListener("submit", submitChat);
   $("cancelChat").addEventListener("click", closeChat);
-  $("removeChat").addEventListener("click", () => { if (chatEditing) void removeChat(chatEditing); });
-  $("addChat").addEventListener("click", () => {
-    const first = unaddedChats()[0];
-    if (!first) return;
-    openChat(first, $("addChat"), true);
-    $("chatPlatform").focus();
+  holdOpen(chatDialog, () => chatBusy);
+  chatDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (!chatBusy) closeChat();
   });
-  $("chatPlatform").addEventListener("change", () => {
-    openChat($("chatPlatform").value, $("addChat"), true);
-    $("chatPlatform").focus();
+  $("removeChat").addEventListener("click", () => {
+    const source = chatEditing;
+    if (chatBusy || !source) return;
+    askRemove(t("{provider} chat", { provider: labels[source] }), t(chatCredentials[source] ? "Its channel and API key are deleted from this PC." : "Its channel is deleted from this PC."), () => removeChat(source));
   });
+  $("chatServices").append(...chatSources.map((source) => {
+    const choice = button("", "item go-row", () => openChat(source, $("addChat"), true));
+    choice.dataset.source = source;
+    choice.append(tile(source), node("span", "row-title grow", labels[source]));
+    return choice;
+  }));
+  $("chatBack").append(icon("chevron-left"));
+  $("chatBack").addEventListener("click", pickChat);
+  $("addChat").addEventListener("click", pickChat);
   $("tiktokCheckAccess").addEventListener("click", () => tiktokAction("tiktok_check_access"));
   for (const link of document.querySelectorAll("[data-live-center]")) {
     link.addEventListener("click", () => {
@@ -3034,19 +3447,13 @@
   for (const [id, kind] of [["tiktokApplyAccess", "apply"], ["tiktokAccessGuide", "guide"]]) $(id).addEventListener("click", () => {
     void invoke("tiktok_access_help", { kind }).catch(error => { tiktokActionError = errorText(error); renderTikTok(); });
   });
-  for (const editor of [$("chatEditor"), $("outputEditor")])
-    editor.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (editor.id === "chatEditor" && !chatBusy) closeChat();
-        else if (!outputBusy) closeOutput();
-      }
-    });
   $("overlayToggle").addEventListener("click", setOverlay);
+  $("hideMarksToggle").addEventListener("click", () => saveChatSettings((next) => { next.hide_marks_on_stream = !next.hide_marks_on_stream; }));
+  for (const note of [$("streamMixedWarn"), $("hideMarksWarn")]) note.prepend(icon("triangle-alert"));
   $("copyDelayOverlay").addEventListener("click", () =>
-    copy(state.snap?.overlay_url).catch(() =>
-      text("overlayError", t("Could not copy the link. Try again.")),
-    ),
+    copy(state.snap?.overlay_url)
+      .then(() => text("overlayError", ""))
+      .catch(() => text("overlayError", t("Could not copy the link. Try again."))),
   );
   $("chatOverlayToggle").addEventListener("click", async () => {
     $("chatOverlayToggle").disabled = true;
@@ -3063,6 +3470,7 @@
   $("copyChatOverlay").addEventListener("click", async () => {
     try {
       await copy(await invoke("audience_overlay", { enabled: true }));
+      text("overlayError", "");
     } catch (error) {
       text("overlayError", errorText(error));
     }
@@ -3070,6 +3478,7 @@
   $("copyTikTokChatOverlay").addEventListener("click", async () => {
     try {
       await copy(await invoke("audience_overlay", { enabled: true, scope: "tiktok" }));
+      text("overlayError", "");
     } catch (error) {
       text("overlayError", errorText(error));
     }
@@ -3080,89 +3489,108 @@
     if (!state.dock || dockBusy) return;
     let found;
     try {
-      found = await invoke("audience_dock_in_obs");
+      found = await Promise.all(Object.keys(docks).map(kind => invoke("audience_dock_in_obs", { viewers: kind === "viewers" })));
     } catch {
       return;
     }
     if (dockBusy) return;
-    state.dockAdded = found === "current";
-    // The button is disabled now, so keep the one step that finds the dock in OBS in view.
-    if (state.dockAdded && !$("dockResult").textContent)
-      text("dockResult", t("Mora chat is already in OBS. If you can't see it, tick it under Docks, then close OBS once so it keeps the dock in place."));
+    Object.values(docks).forEach((dock, i) => {
+      state[dock.added] = found[i] === "current";
+    });
     renderOverlays();
   }
-  $("addObsDock").addEventListener("click", async () => {
+  async function addDock(kind) {
+    const dock = docks[kind];
     if (dockBusy || !state.dock) return;
     dockBusy = true;
     renderOverlays();
     try {
-      const result = await invoke("audience_dock_add_obs");
+      const result = await invoke("audience_dock_add_obs", { viewers: kind === "viewers" });
       if (result === "obs_open") {
-        text("dockResult", t("OBS is open. Close OBS, then select Add to OBS again. OBS keeps your scenes; Mora only adds the dock."));
+        dockSay(dock.result, t("OBS is open. Close OBS, then select Add to OBS again. OBS keeps your scenes; Mora only adds the dock."));
       } else {
-        state.dockAdded = true;
+        state[dock.added] = true;
         // OBS shows a new dock at its right edge when it has a saved layout, hidden on a fresh one;
         // choosing an already ticked Docks entry would hide it, so say "tick" only if it is missing.
-        text("dockResult", t(result === "already"
-          ? "Mora chat is already in OBS. If you can't see it, tick it under Docks, then close OBS once so it keeps the dock in place."
-          : "Added. When OBS opens, Mora chat is at its right edge; if not, tick it under Docks. Drag it where you want it, then close OBS once so it keeps the spot."));
+        dockSay(dock.result, result === "already" ? dock.already() : dock.done());
       }
     } catch (error) {
-      text("dockResult", t("{error} Add it yourself.", { error: errorText(error) }));
-      setDockManual(true);
-      $("dockManualToggle").focus();
+      dockSay(dock.result, t("{error} Add it yourself.", { error: errorText(error) }));
+      openDockManual(kind, $(dock.add));
     } finally {
       dockBusy = false;
       renderOverlays();
     }
-  });
-  async function copyDock() {
+  }
+  async function copyDock(link, result) {
     try {
-      await copy(state.dock?.link);
+      await copy(link);
       toast(t("Copied dock link"));
     } catch {
-      text("dockResult", t("Could not copy the dock link. Try again."));
+      dockSay(result, t("Could not copy the dock link. Try again."));
     }
   }
-  $("copyDockLink").addEventListener("click", copyDock);
-  $("dockManualToggle").addEventListener("click", () => setDockManual($("dockManual").hidden));
-  $("copyStreamlabsDock").addEventListener("click", copyDock);
-  for (const button of document.querySelectorAll("[data-dock-look]"))
+  for (const [kind, dock] of Object.entries(docks)) {
+    $(dock.add).addEventListener("click", () => state.encoder === "slobs" ? copyDock(dock.link(), dock.result) : addDock(kind));
+    // One pop-up at a time: the dock's own closes first.
+    $(dock.manual).addEventListener("click", () => { $(dock.dialog).close(); openDockManual(kind, $(dock.edit)); });
+  }
+  $("copyDockManual").addEventListener("click", () => copyDock(docks[manualDock].link(), docks[manualDock].result));
+  $("dockManualDialog").addEventListener("close", () => {
+    // Not left to the browser: Add to OBS is disabled while it works, which drops its focus.
+    manualOpener?.focus();
+  });
+  for (const button of document.querySelectorAll("[data-viewers-show]"))
     button.addEventListener("click", async () => {
-      if (dockBusy) return;
       try {
-        await invoke("audience_dock_look", { look: button.dataset.dockLook });
-        state.dockLook = button.dataset.dockLook;
+        await invoke("audience_viewers_show", { show: button.dataset.viewersShow });
+        state.viewersShow = button.dataset.viewersShow;
         renderOverlays();
       } catch (error) {
-        text("dockResult", errorText(error));
+        dockSay("viewersDockResult", errorText(error));
       }
     });
-  $("newDockLink").addEventListener("click", () => {
-    $("dockFoot").hidden = true;
-    $("dockConfirm").hidden = false;
-    $("confirmDockLink").focus();
+  $("dockLook").addEventListener("change", async () => {
+    const look = $("dockLook").value;
+    try {
+      await invoke("audience_dock_look", { look });
+      state.dockLook = look;
+    } catch (error) {
+      dockSay("dockResult", errorText(error));
+    }
+    renderOverlays();
   });
-  $("keepDockLink").addEventListener("click", () => {
-    $("dockConfirm").hidden = true;
-    $("dockFoot").hidden = false;
-    $("newDockLink").focus();
-  });
+  const dockLinkDialog = $("dockLinkDialog");
+  function askNewLink() {
+    // One pop-up at a time: the link's own closes first, with focus back on its card for this one to return to.
+    if ($("dockManualDialog").open) { $("dockManualDialog").close(); manualOpener?.focus(); }
+    text("dockLinkError", "");
+    dockLinkDialog.showModal();
+    $("keepDockLink").focus();
+  }
+  $("newDockLink").addEventListener("click", askNewLink);
+  $("keepDockLink").addEventListener("click", () => dismiss(dockLinkDialog));
+  holdOpen(dockLinkDialog, () => dockBusy);
+  // Closing returns focus to the row the link was opened from (the dialog's own focus return); a new link then moves
+  // focus on to Add to OBS. A close event can arrive after the next open, so none is used here.
   $("confirmDockLink").addEventListener("click", async () => {
     if (dockBusy) return;
     dockBusy = true;
     $("confirmDockLink").disabled = true;
+    text("dockLinkError", "");
     try {
       state.dock = await invoke("audience_dock_new_link", { confirmed: true });
       state.dockAdded = false;
-      $("dockConfirm").hidden = true;
-      $("dockFoot").hidden = false;
-      text("dockResult", t("New link made. Close OBS, then select Add to OBS to update the dock."));
-      dockBusy = false;
+      state.viewersDockAdded = false;
+      dockBusy = false; // The pop-up stays open while this is set.
+      dockLinkDialog.close();
+      if (state.encoder === "slobs") dockSay("dockResult", t("New link made"));
+      else dockSay("dockResult", t("New link made. Close OBS, then select Add to OBS for each dock."));
       renderOverlays();
       $("addObsDock").focus();
     } catch (error) {
-      text("dockResult", errorText(error));
+      text("dockLinkError", errorText(error));
+      $("confirmDockLink").disabled = false;
       $("confirmDockLink").focus();
     } finally {
       dockBusy = false;
@@ -3171,14 +3599,13 @@
     }
   });
   // The address, its QR code and whether a desktop wallet handles solana: links come from the
-  // backend, which keeps the one address constant. Rechecked when About opens, so a wallet
+  // backend, which keeps the one address constant. Rechecked when Donate opens, so a wallet
   // installed while Mora runs shows Open wallet.
   let donation = null;
   function refreshDonation() {
     return invoke("donation_info").then((info) => {
       donation = info;
       text("donationAddress", info.address);
-      text("donateDialogAddress", info.address);
       $("copyDonation").disabled = $("showDonationQr").disabled = false;
       $("openDonationWallet").hidden = !info.wallet;
       const width = info.qr_width, side = width + 8, code = $("donationQrCode");
@@ -3194,17 +3621,87 @@
   refreshDonation();
   $("copyDonation").addEventListener("click", () =>
     copy(donation.address).catch(() => toast(t("Could not copy the address. Try again."))));
-  // A dialog, so the QR code never lengthens Settings; closing returns focus to QR code.
   $("showDonationQr").addEventListener("click", () => {
     if (donation && !$("donateDialog").open) $("donateDialog").showModal();
+    void refreshDonation();
   });
   $("openDonationWallet").addEventListener("click", () =>
     invoke("open_donation_wallet").catch((e) => toast(errorText(e))));
-  $("copySupportReport").addEventListener("click", () =>
-    invoke("support_diagnostics")
-      .then(copy)
-      .catch(() => toast(t("Could not copy diagnostics. Try again."))),
-  );
+  // The pop-ups of Settings say what a report, a restore or a deletion does first.
+  function openFrom(trigger, dialog, error) {
+    trigger.addEventListener("click", () => {
+      text(error, "");
+      if (!dialog.open) dialog.showModal();
+      renderSettings();
+    });
+    dialog.addEventListener("close", () => trigger.focus());
+  }
+  holdOpen($("restoreDialog"), () => dataBusy);
+  holdOpen($("deleteDataDialog"), () => dataBusy);
+  openFrom($("openShortcuts"), $("shortcutsDialog"), "shortcutError");
+  openFrom($("openAlerts"), $("alertsDialog"), "alertError");
+  $("shortcutsDialog").addEventListener("close", stopRecording);
+  openFrom($("openReport"), $("reportDialog"), "reportError");
+  openFrom($("openData"), $("dataDialog"), "dataError");
+  // Restoring and deleting ask in the place of Your data, and go back to it.
+  for (const [id, dialog, error] of [["openRestore", $("restoreDialog"), "restoreError"], ["openDeleteData", $("deleteDataDialog"), "deleteDataError"]]) {
+    $(id).addEventListener("click", () => { text(error, ""); $("dataDialog").close(); dialog.showModal(); renderSettings(); });
+    dialog.addEventListener("close", () => { if (state.view === "settings") reopen($("dataDialog"), $(id)); });
+  }
+  $("openObsSettings").addEventListener("click", () => $("obsSettingsDialog").showModal());
+  $("obsSettingsDialog").addEventListener("close", () => $("openObsSettings").focus());
+  $("lastStreamDialog").addEventListener("close", () => $("openLastStream")?.focus());
+  async function copyReport() {
+    text("reportError", "");
+    try {
+      await copy(await invoke("support_diagnostics"));
+      return true;
+    } catch {
+      text("reportError", t("Could not copy diagnostics. Try again."));
+      return false;
+    }
+  }
+  $("copySupportReport").addEventListener("click", copyReport);
+  $("copyAndReport").addEventListener("click", async () => {
+    if (!await copyReport()) return;
+    try { await invoke("open_issue_page"); }
+    catch (error) { text("reportError", errorText(error)); }
+  });
+  for (const [id, status] of [["backUpSettings", "dataError"], ["deleteBackUp", "deleteDataError"]]) $(id).addEventListener("click", () => withData(status, async () => {
+    const appearance = Object.fromEntries(APPEARANCE_KEYS.map((key) => [key, store(key)]).filter(([, value]) => value));
+    const name = await invoke("back_up_settings", { appearance });
+    toast(t("Saved to Downloads as {name}", { name }));
+  }));
+  $("chooseBackup").addEventListener("click", () => $("restoreFile").click());
+  $("restoreFile").addEventListener("change", () => {
+    const file = $("restoreFile").files[0];
+    if (!file) return;
+    void withData("restoreError", async () => {
+      text("restoreState", t("Restoring…"));
+      try {
+        const appearance = await invoke("restore_settings", { text: await file.text() });
+        // The theme lives here, not in Mora's own files, and belongs with what was just restored.
+        for (const key of APPEARANCE_KEYS) {
+          if (appearance[key]) localStorage.setItem(key, appearance[key]);
+          else localStorage.removeItem(key);
+        }
+        try { await invoke("restart_app"); }
+        catch (error) {
+          throw t("Your settings are restored. Close and reopen Mora to use them. {reason}", { reason: errorText(error) });
+        }
+        return true;
+      } catch (error) {
+        text("restoreState", "");
+        throw error;
+      }
+    });
+    $("restoreFile").value = "";
+  });
+  $("confirmDeleteData").addEventListener("click", () => withData("deleteDataError", async () => {
+    await invoke("delete_all_data", { confirmed: true });
+    localStorage.clear();
+    return true;
+  }));
   function bindTabs(tabs, select) {
     for (const [index,tab] of tabs.entries()) {
       tab.addEventListener("click",()=>select(tab.id,true));
@@ -3216,32 +3713,37 @@
       });
     }
   }
-  bindTabs([$("tabNow"),$("tabLastStream"),$("tabHistory")],selectHealth);
-  function selectChat(id, focus = false) {
-    const chosen = $(id), changed = chosen.getAttribute("aria-selected") !== "true";
-    for (const tab of document.querySelectorAll("#chatTabs [role=tab]")) {
-      const selected = tab.id === id;
+  // The shared half of choosing a tab: its panel, focus, the moving underline and the entrance.
+  function chooseTab(id, focus) {
+    const chosen = $(id), list = chosen.closest("[role=tablist]");
+    const changed = chosen.getAttribute("aria-selected") !== "true";
+    for (const tab of list.querySelectorAll("[role=tab]")) {
+      const selected = tab === chosen;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       $(tab.getAttribute("aria-controls")).hidden = !selected;
-      if (selected && focus) tab.focus();
     }
+    if (focus) chosen.focus();
     moveIndicator(chosen.parentElement, chosen);
-    if (changed) reveal($(chosen.getAttribute("aria-controls")));
+    const panel = $(chosen.getAttribute("aria-controls"));
+    if (changed) reveal(panel, 0);
+    return { changed, panel };
+  }
+  bindTabs([$("tabNow"),$("tabLastStream"),$("tabHistory")],selectHealth);
+  bindTabs([$("settingsTabGeneral"), $("settingsTabAppearance"), $("settingsTabAbout")], chooseTab);
+  $("summaryUpdate").addEventListener("click", () => chooseTab("settingsTabAbout"));
+  $("dismissSummary").addEventListener("click", () => void dismissLastStream());
+  $("copySummary").addEventListener("click", copyLastStream);
+  function selectChat(id, focus = false) {
+    const { panel } = chooseTab(id, focus);
     store("mora.chatTab", id);
-    preview.setActive(state.view === "chat" && id === "chatTabMessages");
-    if (id === "chatTabDock" || id === "chatTabStream") {
-      const stream = id === "chatTabStream";
-      filterSurface = stream ? "on_stream" : "dock";
-      $(stream ? "streamFilters" : "dockFilters").append($("surfaceFilters"));
-    }
-    if (id !== "chatTabMessages") {
-      $(chosen.getAttribute("aria-controls")).append($("chatPanelErrors"));
-      renderChatSettings();
-    }
+    for (const view of previews) view.setActive(state.view === "chat" && id === "chatTabFilters");
+    if (id !== "chatTabMessages") panel.append($("chatPanelErrors"));
+    renderAddChat();
+    renderChatSettings();
     renderTwitchStrip();
     if (state.view === "chat" && id === "chatTabDock") void checkDockInObs();
-    if (state.view === "chat" && id === "chatTabMessages")
+    if (state.view === "chat" && id === "chatTabFilters")
       void invoke("twitch_identity_status").then(view => { twitchIdentity = view; renderTwitchStrip(); }).catch(() => {});
   }
   const chatTabs = [...document.querySelectorAll("#chatTabs [role=tab]")];
@@ -3249,33 +3751,16 @@
   const savedChatTab = store("mora.chatTab");
   const chatTab = savedChatTab === "chatTabSettings" ? "chatTabFilters" : savedChatTab;
   selectChat(chatTabs.some(tab => tab.id === chatTab) ? chatTab : "chatTabMessages");
-  function selectSettings(id, focus = false) {
-    const chosen = $(id), changed = chosen.getAttribute("aria-selected") !== "true";
-    for (const tab of document.querySelectorAll("#settingsTabs [role=tab]")) {
-      const selected = tab.id === id;
-      tab.setAttribute("aria-selected",String(selected)); tab.tabIndex = selected ? 0 : -1;
-      $(tab.getAttribute("aria-controls")).hidden = !selected;
-      if (selected && focus) tab.focus();
-    }
-    moveIndicator(chosen.parentElement, chosen);
-    if (changed) reveal($(chosen.getAttribute("aria-controls")));
-    store("mora.settingsTab",id);
-    if (changed && id === "settingsTabAbout") refreshDonation();
-  }
-  bindTabs([...document.querySelectorAll("#settingsTabs [role=tab]")],selectSettings);
-  const settingsTab = store("mora.settingsTab");
-  selectSettings(["settingsTabGeneral","settingsTabShortcuts","settingsTabAlerts","settingsTabAppearance","settingsTabAbout"].includes(settingsTab) ? settingsTab : "settingsTabGeneral");
   $("healthReset").addEventListener("click", () => {
     const target = applied();
-    if (target > 0) void applyDelay(target).then(() => toast(t("Delay set again.")));
+    if (target > 0) void applyDelay(target).then((applied) => { if (applied) toast(t("Delay set again")); });
   });
   $("historyShowAll").addEventListener("click",()=>{historyExpanded=true;renderHistory();$("healthEvents").focus();});
-  document.querySelectorAll("[data-longest]").forEach((el) =>
-    el.addEventListener("click", async () => {
+  $("longestDelay").addEventListener("change", async () => {
       const previous = state.max;
       try {
         if (state.snap?.broadcasting) return;
-        const n = Number(el.dataset.longest);
+        const n = Number($("longestDelay").value);
         const wasClamped = state.preview > n;
         const wanted = Math.min(state.preview, n);
         if (state.snap?.running) {
@@ -3284,49 +3769,59 @@
         }
         await invoke("set_longest_delay", { maxDelay: n });
         state.max = n;
-        await refresh();
-        if (wasClamped) toast(t("Delay reduced to {seconds} s to fit the new limit.", { seconds: number(n) }));
+        state.preview = wanted;
+        text("settingsError", "");
+        await refresh(true);
+        if (wasClamped) toast(t("Delay reduced to {seconds} s to fit the new limit", { seconds: number(n) }));
       } catch (e) {
         state.max = previous;
         text("settingsError", errorText(e));
       }
       renderSettings();
       renderLive();
-    }),
-  );
-  for (const action of Object.keys(shortcutIds))
-    $(shortcutIds[action]).addEventListener(
-      "click",
-      () => {
-        recording = recording === action ? null : action;
-        renderSettings();
-      },
-    );
-  async function updateAlerts(field) {
-    const old = state.alerts;
-    if (!old) return;
-    const next = { ...old, [field]: !old[field] };
-    try { await invoke("set_alert_settings", { settings: next }); state.alerts = next; text("settingsError", ""); }
-    catch (error) { text("settingsError", errorText(error)); }
-    renderSettings();
+  });
+  for (const action of Object.keys(shortcutIds)) {
+    const key = $(shortcutIds[action]), row = key.closest(".item");
+    key.addEventListener("click", () => {
+      record(recording === action ? null : action);
+      pointedShortcut = action;
+      settingsProblem("");
+      renderSettings();
+    });
+    for (const event of ["pointerenter", "focusin"]) row.addEventListener(event, () => { pointedShortcut = action; renderKeyboard(); });
   }
-  $("alertEnabled").addEventListener("click", () => updateAlerts("enabled"));
-  let windowPrefsBusy = false;
-  async function updateWindowPrefs(field) {
-    const old = state.windowPrefs;
-    if (!old || windowPrefsBusy) return;
-    windowPrefsBusy = true;
-    try {
-      state.windowPrefs = await invoke("set_window_preferences", { [field]: !old[field] });
-      text("settingsError", "");
-    } catch (error) { text("settingsError", errorText(error)); }
-    windowPrefsBusy = false;
-    renderSettings();
+  // A problem is said in the pop-up it happened in, else at the top of Settings.
+  function settingsProblem(message) {
+    text($("shortcutsDialog").open ? "shortcutError" : $("alertsDialog").open ? "alertError" : $("dataDialog").open ? "dataError" : "settingsError", message);
   }
+  // Switches save one after another: each starts from what the one before it saved, so quick
+  // clicks on two switches never undo each other.
+  let settingsWrites = Promise.resolve();
+  const saveSwitch = (work) => settingsWrites = settingsWrites.then(async () => {
+    try { await work(); settingsProblem(""); }
+    catch (error) { settingsProblem(errorText(error)); }
+    renderSettings();
+  });
+  const updateAlerts = (field) => saveSwitch(async () => {
+    if (!state.alerts) return;
+    const next = { ...state.alerts, [field]: !state.alerts[field] };
+    await invoke("set_alert_settings", { settings: next });
+    state.alerts = next;
+  });
+  for (const id of ["alertEnabled", "alertEnabledHere"]) $(id).addEventListener("click", () => updateAlerts("enabled"));
+  $("shortcutSound").addEventListener("click", () => saveSwitch(async () => {
+    const shortcutSound = !state.shortcutSound;
+    await invoke("set_panel_preferences", { shortcutSound });
+    state.shortcutSound = shortcutSound;
+  }));
+  const updateWindowPrefs = (field) => saveSwitch(async () => {
+    if (state.windowPrefs)
+      state.windowPrefs = await invoke("set_window_preferences", { [field]: !state.windowPrefs[field] });
+  });
   for (const id of ["closeToTray", "startWithWindows", "startMinimised"])
     $(id).addEventListener("click", () => updateWindowPrefs(id));
   document.querySelectorAll("[data-alert]").forEach((button) => button.addEventListener("click", () => updateAlerts(button.dataset.alert)));
-  $("testAlert").addEventListener("click", () => invoke("test_alert").then(() => toast(t("Test alert sent."))).catch((error) => text("settingsError", errorText(error))));
+  $("testAlert").addEventListener("click", () => invoke("test_alert").then(() => toast(t("Test alert sent. If nothing appeared, allow Mora in Windows notification settings."))).catch((error) => settingsProblem(errorText(error))));
   async function applyShortcut(action, accel) {
     let warning = "";
     try {
@@ -3334,15 +3829,15 @@
     } catch (error) {
       // This specific response is sent only after the OS binding has already changed.
       if (error !== "This change applies to this session only. Mora could not save the settings.") {
-        text("settingsError", errorText(error));
+        settingsProblem(errorText(error));
         return;
       }
       warning = errorText(error);
     }
     shortcuts[action] = accel;
-    recording = null;
+    if (recording === action) record(null);
     renderSettings();
-    text("settingsError", warning);
+    settingsProblem(warning);
   }
   // The × hides once its shortcut is cleared, so focus moves to that shortcut's key.
   document.querySelectorAll("[data-clear-shortcut]").forEach(el =>
@@ -3350,17 +3845,29 @@
       await applyShortcut(el.dataset.clearShortcut, "");
       if (el.hidden) $(shortcutIds[el.dataset.clearShortcut]).focus();
     }));
+  // A key cap records only while it is in view and nothing else is being used, so keys meant
+  // for another page, pop-up or app never become the shortcut.
+  // The shortcuts already set wait meanwhile: pressing one here must not change the delay on air.
+  function record(action) {
+    recording = action;
+    void invoke("record_shortcut", { recording: Boolean(action) }).catch(() => {});
+  }
+  function stopRecording() {
+    if (!recording) return;
+    record(null);
+    renderSettings();
+  }
+  window.addEventListener("blur", stopRecording);
+  document.addEventListener("pointerdown", (event) => {
+    if (recording && !$(shortcutIds[recording]).contains(event.target)) stopRecording();
+  }, true);
   document.addEventListener(
     "keydown",
     async (e) => {
       if (!recording) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Escape") {
-        recording = null;
-        renderSettings();
-        return;
-      }
+      if (e.key === "Escape") { stopRecording(); return; }
       if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
       const parts = [];
       if (e.ctrlKey) parts.push("Ctrl");
@@ -3369,18 +3876,18 @@
       if (e.metaKey) parts.push("Super");
       parts.push(e.code);
       if (parts.length > 3) {
-        text("settingsError", t("Use up to three keys."));
+        settingsProblem(t("Use up to three keys."));
         return;
       }
       // A bare key would fire while typing in chat or a game; the app enforces the same rule.
       if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F([1-9]|1\d|2[0-4])$/.test(e.code)) {
-        text("settingsError", t("Add Ctrl, Alt or Win, or use F1–F24."));
+        settingsProblem(t("Add Ctrl, Alt or Win, or use F1–F24."));
         return;
       }
       const action = recording;
       const accel = parts.join("+");
       const owner = Object.keys(shortcuts).find((key) => key !== action && shortcuts[key] === accel);
-      if (owner) { text("settingsError", t("{shortcut} is already used for {action}.", { shortcut: shortcutLabel(accel), action: t(shortcutNames[owner]) })); return; }
+      if (owner) { settingsProblem(t("{shortcut} is already used for {action}.", { shortcut: shortcutLabel(accel), action: t(shortcutNames[owner]) })); return; }
       await applyShortcut(action, accel);
     },
     true,
@@ -3389,27 +3896,26 @@
     try {
       await invoke("install_update");
       applyUpdate(await invoke("get_update_status"));
+      text("settingsError", "");
     } catch (e) {
       text("settingsError", errorText(e));
     }
   });
   document.addEventListener("visibilitychange", () => {
-    preview.setActive(state.view === "chat" && !$("chatMessagesPanel").hidden);
+    for (const view of previews) view.setActive(state.view === "chat" && !$("chatFiltersPanel").hidden);
     renderMessages();
-    if (document.hidden)
-      $("chatEditor")
-        .getAnimations()
-        .forEach((animation) => animation.cancel());
     clearInterval(mainTimer);
+    // "Close when finished" waits for the delayed end even while the window is hidden.
+    if (!document.hidden || state.closeAfterDrain) mainTimer = setInterval(() => void refresh(), 1000);
     if (!document.hidden) {
       void syncUpdate();
-      mainTimer = setInterval(() => void refresh(), 1000);
       void refresh();
       if (state.view === "chat") void pollChat(true);
     }
     scheduleChat();
   });
   TA?.event?.listen?.("mora://update", (e) => applyUpdate(e.payload));
+  TA?.event?.listen?.("mora://last-stream", () => void refreshLastStream(true));
   TA?.event?.listen?.("mora://hotkey", () => {
     state.undo = null;
     state.change = null;
@@ -3447,22 +3953,19 @@
         .then(() => invoke("audience_dock_status"))
         .then(value => { state.dock = value; })
         .then(checkDockInObs)
-        .catch(error => text("dockResult", errorText(error))),
+        .catch(error => dockSay("dockResult", errorText(error))),
     ]);
     await refresh();
-    if (state.snap)
-      state.selected = Number(state.snap.target_setting_secs) || 30;
     // Until OBS has streamed through Mora once, open on the setup steps.
-    if (!state.seen && state.view === "live") show("setup", false);
-    if (!state.stopped)
-      try {
-        await ensureReady();
-      } catch (e) {
-        readyError = errorText(e);
-        text("setupStatus", readyError);
-        $("setupStatus").hidden = false;
-        toast(errorText(e));
-      }
+    if (state.snap && !state.seen && state.view === "live") show("setup", false);
+    try {
+      await ensureReady();
+    } catch (e) {
+      readyError = errorText(e);
+      text("setupStatus", readyError);
+      $("setupStatus").hidden = false;
+      toast(errorText(e));
+    }
     await pollChat(true);
     void invoke("twitch_identity_status")
       .then((view) => {
@@ -3471,6 +3974,8 @@
         if (view.state === "waiting") void pollTwitchIdentity();
       })
       .catch(() => {});
+    // The window may have been hidden and shown while Mora started, which sets its own timer.
+    clearInterval(mainTimer);
     if (!document.hidden) mainTimer = setInterval(() => void refresh(), 1000);
     performance.mark("mora:ready");
   }
@@ -3492,8 +3997,8 @@
       },
       idle: () => delayQueue,
       // Renderer motion is used on stream; tests enable it on the preview to measure it.
-      setPreviewMotion: (motion) => preview.setMotion(motion),
-      useLiveRowsForRendererTests: () => { testLivePreview = true; renderMessages(); },
+      setPreviewMotion: (motion) => previews.forEach((view) => view.setMotion(motion)),
+      useRows: (rows) => { testRows = rows; delete renderedKeys.filterSample; previews.forEach((view) => view.rebuild()); renderMessages(); },
     };
   void init();
 })();

@@ -1,0 +1,248 @@
+/* The look the chat dock, the viewers dock and their waiting and expired pages share.
+   build.rs puts it at the top of each page's own styles. */
+@font-face {
+  font-family: Geist;
+  src: url("__GEIST_FONT__") format("woff2");
+  font-weight: 100 900;
+}
+* {
+  box-sizing: border-box;
+}
+.reader-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  /* Mora's Text size for the docks, set from the dock's own data. */
+  --ui: 1;
+  --bg: #141416;
+  --text: #ededf0;
+  --muted: #a0a2ad;
+  --faint: #6b6d77;
+  --row: #1b1b1f;
+  --line: rgb(255 255 255 / 7%);
+  --chip: #1f1f24;
+  --warn: #f0b04a;
+  --warn-bg: rgb(240 176 74 / 10%);
+  --accent: #e8915a;
+  --accent-ink: #1d1108;
+  --accent-soft: rgb(232 145 90 / 13%);
+  --tile: 15%;
+  --card: 11%;
+  --card-ring: 24%;
+  --tw: #bd91ff;
+  --yt: #ff7770;
+  --tt: #25f4ee;
+  --kk: #53fc18;
+  --live: #ff5b63;
+  --live-halo: rgb(255 91 99 / 26%);
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    calc(13px * var(--ui)) / 1.5 Geist,
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+body[data-look="light"] {
+  --bg: #fafafa;
+  --text: #151619;
+  --muted: #5f616b;
+  --faint: #84868f;
+  --row: #f0f0f3;
+  --line: rgb(0 0 0 / 8%);
+  --chip: #efeff2;
+  --warn: #8a5200;
+  --warn-bg: rgb(176 108 0 / 9%);
+  --accent: #b4561a;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(180 86 26 / 10%);
+  --tile: 12%;
+  --card: 8%;
+  --card-ring: 22%;
+  --tw: #7338e0;
+  --yt: #d12a1f;
+  --tt: #087f7b;
+  --kk: #2a7d00;
+  --live: #c4202d;
+  --live-halo: rgb(196 32 45 / 20%);
+  color-scheme: light;
+}
+.ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent;
+}
+/* A platform's tile: its own colour with its mark in white, as in the app. Off or stopped, it goes grey. */
+.src {
+  --hue: #5a5a62;
+  --glyph: #fff;
+  position: relative;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--hue);
+  transition: background-color 160ms ease;
+}
+.src[data-source="twitch"] {
+  --hue: #8a3ffc;
+}
+.src[data-source="youtube"] {
+  --hue: #f4002f;
+}
+.src[data-source="tiktok"] {
+  --hue: #232329;
+}
+.src[data-source="kick"] {
+  --hue: #4be514;
+  --glyph: #050a03;
+}
+body[data-look="light"] .src[data-source="tiktok"] {
+  --hue: #050506;
+}
+.src .chat-mark {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: var(--glyph);
+  transition: opacity 160ms ease;
+}
+.src[data-source="kick"] .chat-mark {
+  width: 12px;
+  height: 12px;
+}
+.src i {
+  display: none;
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.src[data-state="connecting"] .chat-mark {
+  opacity: 0.45;
+}
+.src[data-state="connecting"] i {
+  display: block;
+  background: var(--bg);
+  box-shadow: 0 0 0 2px var(--bg), inset 0 0 0 1.5px var(--muted);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.src[data-state="problem"],
+.src[data-state="off"] {
+  background: var(--chip);
+}
+.src[data-state="problem"] .chat-mark {
+  fill: var(--muted);
+}
+.src[data-state="problem"] i {
+  display: block;
+  background: var(--warn);
+}
+.src[data-state="off"] .chat-mark {
+  fill: var(--faint);
+}
+.grow {
+  flex: 1;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.banner {
+  flex: none;
+  display: flex;
+  gap: 9px;
+  margin: 10px 12px 0;
+  padding: 9px 11px 10px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--muted);
+  font-size: calc(12px * var(--ui));
+  line-height: 1.45;
+}
+.banner .ic {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--warn);
+}
+.banner b {
+  display: block;
+  font-weight: 600;
+  color: var(--warn);
+}
+@media (max-height: 240px) {
+  .banner {
+    margin-top: 6px;
+    padding: 5px 9px 6px;
+  }
+  .banner span {
+    display: none;
+  }
+}
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+}
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--chip);
+  color: var(--muted);
+}
+.empty-icon .ic {
+  width: 17px;
+  height: 17px;
+}
+.empty p {
+  margin: 0;
+  max-width: 30em;
+  font-size: calc(12px * var(--ui));
+  color: var(--muted);
+}

@@ -107,6 +107,11 @@ pub struct Snapshot {
     /// The delay viewers are getting now; 0 until output starts.
     pub delay_ms: i64,
     pub target_ms: i64,
+    /// The delay the user asked for, which the next broadcast starts from.
+    pub chosen_ms: i64,
+    /// Set while this broadcast runs at less than `chosen_ms` because its bitrate leaves no
+    /// room for more: the delay it was lowered to.
+    pub lowered_to_ms: Option<i64>,
     /// The deepest delay the ring can currently satisfy. While a large target is still
     /// being reached this climbs at 1× toward `target_ms` even though `delay_ms` stays
     /// flat at the capped value; the UI reads it to show "building buffer" progress.
@@ -163,6 +168,8 @@ impl Default for Snapshot {
             conn: "waiting",
             delay_ms: 0,
             target_ms: 0,
+            chosen_ms: 0,
+            lowered_to_ms: None,
             reachable_ms: 0,
             buffered_bytes: 0,
             observed_gop_ms: 0,
@@ -199,6 +206,10 @@ struct TrackUnwrap {
     prev: Option<u32>,
     /// Accumulated wrap epochs (each `2^32` ms) to add to a raw value.
     epoch: i64,
+    /// The last media packet's timestamp and arrival, for [`TsUnwrap::jump`].
+    last_media: Option<(i64, Instant)>,
+    jump_logged: Option<Instant>,
+    jumps_unlogged: u64,
 }
 
 impl TsUnwrap {
@@ -219,6 +230,48 @@ impl TsUnwrap {
         t.prev = Some(raw);
         t.epoch + i64::from(raw)
     }
+
+    /// Report a media timestamp that moved more than [`JUMP_MS`] away from the wall clock
+    /// since the previous packet of its track: forward further than the time that passed, or
+    /// back. Diagnostic only; the timestamp itself is used unchanged. A pause in the input is
+    /// not a jump, because its timestamps do not run ahead of the clock.
+    fn jump(&mut self, track: Track, dts: i64, now: Instant) -> Option<TimestampJump> {
+        let t = match track {
+            Track::Video => &mut self.video,
+            Track::Audio => &mut self.audio,
+        };
+        let (last_dts, last_at) = t.last_media.replace((dts, now))?;
+        let moved_ms = dts - last_dts;
+        let elapsed_ms = now.saturating_duration_since(last_at).as_millis() as i64;
+        if moved_ms >= -JUMP_MS && moved_ms - elapsed_ms <= JUMP_MS {
+            return None;
+        }
+        // A broken encoder can jump on every packet: keep it from flooding the log.
+        if t.jump_logged
+            .is_some_and(|at| now.saturating_duration_since(at) < JUMP_LOG_EVERY)
+        {
+            t.jumps_unlogged += 1;
+            return None;
+        }
+        t.jump_logged = Some(now);
+        Some(TimestampJump {
+            moved_ms,
+            elapsed_ms,
+            unlogged: std::mem::take(&mut t.jumps_unlogged),
+        })
+    }
+}
+
+/// How far a media timestamp may stray from the wall clock before it is logged as a jump.
+const JUMP_MS: i64 = 2_000;
+/// At most one jump per track is logged in this time; the next line counts the rest.
+const JUMP_LOG_EVERY: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq, Eq)]
+struct TimestampJump {
+    moved_ms: i64,
+    elapsed_ms: i64,
+    unlogged: u64,
 }
 
 /// Shared engine + monotonic clock base + connection state.
@@ -281,6 +334,19 @@ impl Shared {
         if !self.egress_armed.load(Ordering::Relaxed) && engine.hold_remaining_ms() <= ARM_LEAD_MS {
             self.egress_armed.store(true, Ordering::Relaxed);
             self.activity.notify_waiters();
+        }
+    }
+
+    /// Log when the engine lowered the delay by itself since it was `before_ms`.
+    pub(crate) fn log_lowered_delay(&self, before_ms: i64, engine: &RelayEngine) {
+        if engine.target_delay_ms() < before_ms {
+            tracing::warn!(
+                input = ?self.orientation,
+                from_ms = before_ms,
+                to_ms = engine.target_delay_ms(),
+                chosen_ms = engine.chosen_delay_ms(),
+                "the bitrate leaves no room for the chosen delay; lowered it for this broadcast"
+            );
         }
     }
 
@@ -357,6 +423,15 @@ impl Shared {
                 .unwrap_or_else(|e| e.into_inner())
                 .observe(self.orientation, s.broadcast_id, (&engine.stats()).into());
             engine.reset_input();
+            let limit = self
+                .broadcast
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .joining_delay_limit();
+            if let Some(limit) = limit {
+                let chosen = engine.chosen_delay_ms();
+                engine.set_delay_within_ms(chosen, limit);
+            }
             self.egress_armed.store(
                 engine.hold_remaining_ms() <= ARM_LEAD_MS,
                 std::sync::atomic::Ordering::Relaxed,
@@ -555,11 +630,16 @@ impl Shared {
             .is_none_or(|until| Instant::now() >= until)
     }
 
-    /// Caller owns input_gate; order control changes with the input epoch.
-    async fn set_delay_locked(&self, ms: i64) {
+    /// Caller owns input_gate; order control changes with the input epoch. `limit_ms` is what
+    /// every input can hold right now.
+    async fn set_delay_locked(&self, ms: i64, limit_ms: i64) {
         let mut state = self.state.lock().await;
         let mut engine = self.engine.lock().await;
-        engine.set_delay_ms(ms);
+        engine.set_delay_within_ms(ms, limit_ms);
+        self.broadcast
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .limit_delay(limit_ms);
         self.rearm(&engine);
         if !engine.output_started() && state.opening_hold_until.is_some() {
             state.opening_hold_until = state.first_media_at.and_then(|start| {
@@ -624,9 +704,9 @@ impl Shared {
     /// Caller already owns this input's admission gate. Never acquire it recursively.
     async fn snapshot_locked(&self) -> Snapshot {
         let s = self.state.lock().await.clone();
-        let (target_ms, st) = {
+        let (target_ms, chosen_ms, st) = {
             let e = self.engine.lock().await;
-            (e.target_delay_ms(), e.stats())
+            (e.target_delay_ms(), e.chosen_delay_ms(), e.stats())
         };
         let obs_connected = s.publisher.is_some();
         let active = obs_connected || s.draining;
@@ -677,6 +757,8 @@ impl Shared {
             conn,
             delay_ms: st.current_delay_ms,
             target_ms,
+            chosen_ms,
+            lowered_to_ms: (active && target_ms < chosen_ms).then_some(target_ms),
             reachable_ms: st.reachable_delay_ms,
             buffered_bytes: st.buffered_bytes,
             observed_gop_ms: st.observed_gop_ms,
@@ -919,12 +1001,10 @@ impl RelayHandle {
         if let Some(v) = &self.vertical {
             limit = limit.min(v.shared.engine.lock().await.achievable_max_delay_ms());
         }
-        let ms = secs
-            .saturating_mul(1000)
-            .clamp(0, self.max_delay_ms.min(limit));
-        self.shared.set_delay_locked(ms).await;
+        let ms = secs.saturating_mul(1000).clamp(0, self.max_delay_ms);
+        self.shared.set_delay_locked(ms, limit).await;
         if let Some(v) = &self.vertical {
-            v.shared.set_delay_locked(ms).await;
+            v.shared.set_delay_locked(ms, limit).await;
         }
         tracing::info!(delay_s = secs, "delay set");
     }
@@ -1836,6 +1916,21 @@ async fn ingest_media(
     };
     let is_media = unit.kind == PacketKind::Media;
     if is_media {
+        let jump = shared
+            .ts_unwrap
+            .lock()
+            .await
+            .jump(track, dts, Instant::now());
+        if let Some(jump) = jump {
+            tracing::warn!(
+                input = ?shared.orientation,
+                ?track,
+                moved_ms = jump.moved_ms,
+                elapsed_ms = jump.elapsed_ms,
+                jumps_unlogged = jump.unlogged,
+                "OBS timestamps jumped"
+            );
+        }
         shared
             .state
             .lock()
@@ -1844,7 +1939,9 @@ async fn ingest_media(
             .get_or_insert_with(Instant::now);
     }
     let mut engine = shared.engine.lock().await;
+    let target_before = engine.target_delay_ms();
     engine.ingest(unit);
+    shared.log_lowered_delay(target_before, &engine);
     if is_media {
         *shared
             .last_media_at
@@ -1923,7 +2020,7 @@ mod tests {
             assert!(shared.is_draining().await);
             {
                 let _gate = shared.input_gate.lock().await;
-                shared.set_delay_locked(8_000).await;
+                shared.set_delay_locked(8_000, i64::MAX).await;
             }
             assert!(
                 !shared.egress_wanted().await,
@@ -1931,7 +2028,7 @@ mod tests {
             );
             {
                 let _gate = shared.input_gate.lock().await;
-                shared.set_delay_locked(3_000).await;
+                shared.set_delay_locked(3_000, i64::MAX).await;
             }
             assert!(
                 shared.egress_wanted().await,
@@ -2749,6 +2846,37 @@ mod tests {
         }
     }
 
+    /// Both inputs of one show run at the same delay, also when the second one joins after the
+    /// first one's bitrate limited it. The next show starts at the chosen delay again.
+    #[tokio::test]
+    async fn an_input_that_joins_a_limited_show_gets_the_same_delay() {
+        let relay = dual_relay(Vec::new()).await;
+        let main = relay.shared.clone();
+        let vertical = relay.vertical.as_ref().unwrap();
+        let (vertical, vertical_pool) = (vertical.shared.clone(), vertical.pool.clone());
+        assert!(main.claim_publisher(1, &relay.pool).await);
+        // What `set_delay_secs` does when one input's bitrate has room for only 4 s.
+        for shared in [&main, &vertical] {
+            let _gate = shared.input_gate.lock().await;
+            shared.set_delay_locked(8_000, 4_000).await;
+        }
+        assert!(vertical.claim_publisher(2, &vertical_pool).await);
+        for (input, snapshot) in relay.input_snapshots().await {
+            assert_eq!(snapshot.target_ms, 4_000, "{input:?}");
+            assert_eq!(snapshot.chosen_ms, 8_000, "{input:?}");
+            assert_eq!(snapshot.lowered_to_ms, Some(4_000), "{input:?}");
+        }
+        for (shared, conn) in [(&main, 1), (&vertical, 2)] {
+            shared.mark_input_clean(conn).await;
+            assert!(shared.release_publisher(conn).await);
+        }
+        relay.end_broadcast_now().await;
+        assert!(!relay.is_broadcasting().await);
+        assert!(vertical.claim_publisher(3, &vertical_pool).await);
+        assert_eq!(vertical.snapshot().await.target_ms, 8_000, "the next show");
+        relay.shutdown().await;
+    }
+
     #[tokio::test]
     async fn vertical_only_input_blocks_idle_shutdown_and_drains_independently() {
         // A configured recipient must retain its tail even while it cannot connect.
@@ -3353,6 +3481,41 @@ mod tests {
         let mut u = TsUnwrap::default();
         assert_eq!(u.unwrap(Track::Video, 10_000), 10_000);
         assert_eq!(u.unwrap(Track::Video, 9_900), 9_900);
+    }
+
+    #[test]
+    fn timestamp_jumps_are_reported_once_and_pauses_are_not() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut u = TsUnwrap::default();
+        assert_eq!(u.jump(Track::Video, 0, at(0)), None);
+        assert_eq!(u.jump(Track::Video, 33, at(33)), None);
+        // OBS sent nothing for 8 s: the clock moved, and the timestamps with it or not at all.
+        assert_eq!(u.jump(Track::Video, 66, at(8_066)), None);
+        assert_eq!(u.jump(Track::Video, 8_100, at(16_100)), None);
+        // A minute forward in one frame. Audio is judged on its own.
+        assert_eq!(u.jump(Track::Audio, 16_100, at(16_100)), None);
+        assert_eq!(
+            u.jump(Track::Video, 68_133, at(16_133)),
+            Some(TimestampJump {
+                moved_ms: 60_033,
+                elapsed_ms: 33,
+                unlogged: 0
+            })
+        );
+        assert_eq!(u.jump(Track::Audio, 16_121, at(16_121)), None);
+        // Steady again: nothing. Two more jumps within 10 s are counted, not logged.
+        assert_eq!(u.jump(Track::Video, 68_166, at(16_166)), None);
+        assert_eq!(u.jump(Track::Video, 10_000, at(16_200)), None);
+        assert_eq!(u.jump(Track::Video, 20_000, at(16_233)), None);
+        assert_eq!(
+            u.jump(Track::Video, 15_000, at(30_000)),
+            Some(TimestampJump {
+                moved_ms: -5_000,
+                elapsed_ms: 13_767,
+                unlogged: 2
+            })
+        );
     }
 
     fn guard_shared() -> Arc<Shared> {
@@ -4712,7 +4875,7 @@ mod tests {
         );
     }
 
-    /// Regression: the ingest is loopback-bound but not loopback-*trusted*: any
+    /// LOW-finding regression. The ingest is loopback-bound but not loopback-*trusted*: any
     /// local process can open a socket. A peer that connects and then never speaks used to
     /// pin the connection (and its slot) open indefinitely. A bounded handshake timeout now
     /// reaps it. Uses an injected 150ms timeout so the assertion is fast and wall-clock real.
@@ -4736,7 +4899,7 @@ mod tests {
         }
     }
 
-    /// Regression: the connection cap must bound a local flood WITHOUT ever
+    /// LOW-finding regression. The connection cap must bound a local flood WITHOUT ever
     /// disturbing the real publisher. With `max_conns: 1` the live OBS holds the sole slot;
     /// every extra local connection is dropped at accept (before any handler runs), so the
     /// publish - and the egress it drives - is untouched.
@@ -5770,6 +5933,160 @@ mod tests {
             healthy_row.error.is_none(),
             "a live destination must not show an error"
         );
+    }
+
+    /// Sequence headers and enough large GOPs that a stalled peer's window fills quickly.
+    async fn big_stream() -> Arc<Shared> {
+        let shared = Arc::new(Shared::new(RelayEngine::new(&sink_core())));
+        {
+            let mut e = shared.engine.lock().await;
+            for (track, kind, payload) in [
+                (
+                    Track::Video,
+                    PacketKind::VideoSeqHeader,
+                    vec![0x17, 0x00, 0, 0, 0],
+                ),
+                (
+                    Track::Audio,
+                    PacketKind::AudioSeqHeader,
+                    vec![0xAF, 0x00, 0x11, 0x90],
+                ),
+            ] {
+                e.ingest(Ingest {
+                    track,
+                    kind,
+                    dts: 0,
+                    cts: 0,
+                    is_idr: false,
+                    payload,
+                });
+            }
+            for g in 0..3 {
+                ingest_big_gop(&mut e, g * 2000);
+            }
+        }
+        shared.set_obs(true).await;
+        shared
+    }
+
+    /// A service that accepts the publish and then stops reading must not read as `live`:
+    /// not while its write is stuck, and not on the reconnects that stall again. It reads as
+    /// `live` again once it has really kept taking video.
+    #[tokio::test]
+    async fn a_stalled_output_never_reads_live_until_it_takes_video_again() {
+        let shared = big_stream().await;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sink = Arc::new(SinkState::default());
+        let state = sink.clone();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let nth = state.connects.fetch_add(1, Ordering::SeqCst);
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let _ = if nth < 2 {
+                        stalling_conn(sock, st).await
+                    } else {
+                        sink_conn(sock, st, false).await
+                    };
+                });
+            }
+        });
+        let (pool, pump) = spawn_test_egress(&shared, vec![test_target("TikTok", addr)]).await;
+        let feeder = spawn_big_feeder(Arc::clone(&shared), 6000);
+
+        let started = Instant::now();
+        let mut seen: Vec<(&'static str, Duration)> = Vec::new();
+        while started.elapsed() < Duration::from_secs(60) {
+            let shown = pool.snapshots().await[0].state;
+            if seen.last().is_none_or(|(last, _)| *last != shown) {
+                seen.push((shown, started.elapsed()));
+                if shown == "live" && seen.len() > 3 {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        feeder.abort();
+        pump.abort();
+        pool.shutdown().await;
+
+        let live: Vec<_> = seen.iter().filter(|(state, _)| *state == "live").collect();
+        let stalled: Vec<_> = seen
+            .iter()
+            .filter(|(state, _)| *state == "stalled")
+            .collect();
+        assert_eq!(
+            live.len(),
+            2,
+            "live only at the start and at the end: {seen:?}"
+        );
+        assert_eq!(stalled.len(), 2, "both stalled sessions say so: {seen:?}");
+        assert!(
+            stalled[0].1 - live[0].1 < Duration::from_secs(5),
+            "the first stall shows within seconds: {seen:?}"
+        );
+        assert_eq!(seen.last().unwrap().0, "live", "{seen:?}");
+        assert_eq!(sink.connects.load(Ordering::SeqCst), 3);
+    }
+
+    /// Switching off an output whose service stopped reading must not wait out the 12 s
+    /// `WRITE_TIMEOUT` its writer is parked in, and must not disturb the healthy output.
+    #[tokio::test]
+    async fn switching_off_a_stalled_output_ends_its_writer_within_the_stop_grace() {
+        let shared = big_stream().await;
+        let l_good = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let good = l_good.local_addr().unwrap();
+        let healthy = spawn_mock_twitch(l_good, false);
+        let l_stall = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let stall_addr = l_stall.local_addr().unwrap();
+        let _stalled = spawn_stalling_sink(l_stall);
+        let (pool, pump) = spawn_test_egress(
+            &shared,
+            vec![
+                test_target("Twitch", good),
+                test_target("TikTok", stall_addr),
+            ],
+        )
+        .await;
+        let feeder = spawn_big_feeder(Arc::clone(&shared), 6000);
+        // Packets only drop for a live output once its writer has stopped taking them.
+        let mut parked = false;
+        for _ in 0..500 {
+            if pool.snapshots().await[1].dropped > 0 {
+                parked = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(parked, "the stalled writer must be parked in a write");
+
+        let writer_exists = pool.writer_probe(1).await;
+        let tags_before = healthy.video_tags.load(Ordering::SeqCst);
+        let connects_before = healthy.connects.load(Ordering::SeqCst);
+        let mut off = test_target("TikTok", stall_addr);
+        off.enabled = false;
+        let asked = Instant::now();
+        pool.set_targets(vec![test_target("Twitch", good), off])
+            .await
+            .unwrap();
+        let returned = asked.elapsed();
+        let gone = wait_until(20, || !writer_exists()).await;
+        let took = asked.elapsed();
+        let kept = wait_until(10, || {
+            healthy.video_tags.load(Ordering::SeqCst) > tags_before
+        })
+        .await;
+        let row = pool.snapshots().await[1].state;
+        feeder.abort();
+        pump.abort();
+        pool.shutdown().await;
+
+        assert_eq!(row, "off");
+        assert!(gone && took < crate::egress::STOP_GRACE + Duration::from_secs(1));
+        assert!(returned < Duration::from_millis(500), "{returned:?}");
+        assert!(kept, "the healthy output must keep receiving video");
+        assert_eq!(healthy.connects.load(Ordering::SeqCst), connects_before);
     }
 
     /// When a destination drops the connection, its writer must reconnect (not give up):

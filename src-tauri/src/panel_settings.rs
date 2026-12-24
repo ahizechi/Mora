@@ -49,6 +49,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// A start with Windows opens minimised (to the tray when `close_to_tray` is on).
     pub start_minimised: bool,
+    /// A short sound confirms that a delay shortcut changed the delay.
+    pub shortcut_sound: bool,
     /// The one-time "still running in the tray" notification has been shown.
     pub tray_hint_shown: bool,
     /// The window's last outer position in physical pixels, reused when it still fits a monitor.
@@ -60,16 +62,15 @@ impl Default for Settings {
         Self {
             start_delay: 0,
             add_delay: 30,
-            shortcuts: BTreeMap::from([
-                ("add".into(), "Ctrl+Alt+KeyD".into()),
-                ("remove".into(), "Ctrl+Alt+KeyR".into()),
-            ]),
+            // A fresh install sets no keys: a global shortcut can clash with a game or another app.
+            shortcuts: BTreeMap::new(),
             badge: false,
             setup_seen: false,
             encoder: "obs".into(),
             language: None,
             close_to_tray: false,
             start_minimised: false,
+            shortcut_sound: false,
             tray_hint_shown: false,
             window_position: None,
         }
@@ -86,7 +87,7 @@ impl Settings {
             self.add_delay = 30;
         }
         self.add_delay = self.add_delay.min(cap);
-        // 3.0.2 and earlier had "Jump to 30 s", which Apply 30 s delay now does. Its key moves
+        // 3.0.2 and earlier had "Jump to 30 s", which Apply 30 s now does. Its key moves
         // there unless that action already has one. "Jump to 10 s" has no successor.
         if let Some(accel) = self.shortcuts.remove("p30") {
             if self.shortcuts.get("add").is_none_or(String::is_empty) {
@@ -96,6 +97,7 @@ impl Settings {
         self.shortcuts.retain(|action, accel| {
             SHORTCUT_ACTIONS.contains(&action.as_str()) && accel.len() <= 64
         });
+        crate::hotkeys::retain_usable(&mut self.shortcuts);
         if self.encoder != "slobs" {
             self.encoder = "obs".into();
         }
@@ -176,7 +178,7 @@ impl Store {
             return Ok(());
         }
         if let Some(path) = &self.path {
-            write(path, &next)?;
+            crate::files::write_json(path, &next).map_err(|_| "Could not save settings.")?;
         }
         self.view = Some(View {
             saved: true,
@@ -203,18 +205,6 @@ fn read(path: &PathBuf) -> Result<Option<Settings>, String> {
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| "not valid".into())
-}
-
-fn write(path: &PathBuf, settings: &Settings) -> Result<(), String> {
-    std::fs::create_dir_all(path.parent().ok_or("Invalid app data location.")?)
-        .map_err(|_| "Could not create the settings folder.")?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec(settings).map_err(|_| "Could not encode settings.")?,
-    )
-    .map_err(|_| "Could not save settings.")?;
-    std::fs::rename(tmp, path).map_err(|_| "Could not replace the settings file.".into())
 }
 
 // unit: damaged settings files injected; Mora's backend runs only inside its Tauri window.
@@ -281,9 +271,9 @@ mod tests {
         assert_eq!(view.settings.start_delay, 60);
         assert_eq!(view.settings.add_delay, 90);
         assert_eq!(view.settings.shortcuts["ahead10"], "F8");
-        assert_eq!(
-            view.settings.shortcuts["add"], "Ctrl+Alt+KeyD",
-            "defaults kept"
+        assert!(
+            !view.settings.shortcuts.contains_key("add"),
+            "no default keys"
         );
     }
 
@@ -323,12 +313,12 @@ mod tests {
                 ("p60".into(), "F9".into()),
                 ("p120".into(), "F10".into()),
             ]),
-            "Jump to 30 s becomes Apply 30 s delay; Jump to 10 s has no successor"
+            "Jump to 30 s becomes Apply 30 s; Jump to 10 s has no successor"
         );
         assert_eq!(
             kept.settings().shortcuts,
             BTreeMap::from([("add".into(), "Ctrl+Alt+KeyD".into())]),
-            "an existing Apply 30 s delay key wins"
+            "an existing Apply 30 s key wins"
         );
     }
 

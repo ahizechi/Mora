@@ -16,7 +16,7 @@
 //! Nothing here can touch the broadcast. It observes snapshots that have already been taken
 //! and appends to a `VecDeque`; there is no path from this module back into the relay.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -100,6 +100,11 @@ pub struct RelayObservation {
     pub delay_ms: i64,
     pub timing_resets: u64,
     pub timing_reset_ms: u64,
+    /// Viewers are getting video, so a delay change is one they see.
+    pub output_started: bool,
+    pub chosen_ms: i64,
+    /// The delay this broadcast was lowered to because its bitrate leaves no room.
+    pub lowered_to_ms: Option<i64>,
 }
 
 /// A bounded history of quality events, newest last.
@@ -110,6 +115,8 @@ pub struct HealthLog {
     /// `None` until the first observation. The first tick establishes a baseline and emits
     /// nothing: every counter would otherwise read as having just jumped from zero.
     seen: Option<Observed>,
+    /// Outputs that have been live in this broadcast, so a first start is not a recovery.
+    been_live: HashSet<String>,
 }
 
 /// The subset of a destination snapshot this module needs. Taking a plain tuple rather than
@@ -120,6 +127,12 @@ pub struct DestObservation {
     pub state: String,
     pub dropped: u64,
     pub catch_up_skips: u64,
+}
+
+/// Whether an output in this state is failing while Mora is on air. "error" is a managed TikTok
+/// room that never opened; the relay itself reports "retrying" and "stalled".
+pub fn output_down(state: &str) -> bool {
+    matches!(state, "retrying" | "stalled" | "error")
 }
 
 pub fn now_ms() -> i64 {
@@ -157,6 +170,7 @@ impl HealthLog {
     /// never read as belonging to the next.
     pub fn clear(&mut self) {
         self.events.clear();
+        self.been_live.clear();
         self.seen = None;
     }
 
@@ -191,6 +205,9 @@ impl HealthLog {
             delay_ms,
             timing_resets,
             timing_reset_ms,
+            output_started: _,
+            chosen_ms,
+            lowered_to_ms,
         } = relay;
         let now = Observed {
             relay,
@@ -199,6 +216,12 @@ impl HealthLog {
                 .map(|d| (d.id.clone(), d.state.clone(), d.dropped, d.catch_up_skips))
                 .collect(),
         };
+
+        // Only outputs that were live before this tick can come back.
+        let recovered: Vec<bool> = dests
+            .iter()
+            .map(|d| d.state == "live" && !self.been_live.insert(d.id.clone()))
+            .collect();
 
         let Some(prev) = self.seen.take() else {
             // First observation of a session: baseline only. Emitting here would report
@@ -217,11 +240,27 @@ impl HealthLog {
                 kind: kind::CUT,
                 subject: String::new(),
                 detail: if n == 1 {
-                    "The buffer ran out of room and cut forward. Viewers saw a jump."
+                    "The delay ran out of room and jumped forward. Viewers saw a jump."
                 } else {
-                    "The buffer cut forward {count} times. Viewers saw a jump."
+                    "The delay ran out of room and jumped forward {count} times. Viewers saw a jump."
                 },
                 fields: fields([("count", n.to_string())]),
+            });
+        }
+
+        // Say why once per chosen delay: a climbing bitrate can lower it in several steps, and
+        // each step viewers saw is a delay entry below.
+        if lowered_to_ms.is_some()
+            && (prev_relay.lowered_to_ms.is_none() || prev_relay.chosen_ms != chosen_ms)
+        {
+            self.push(HealthEvent {
+                destination_id: String::new(),
+                count: 0,
+                at_ms,
+                kind: kind::CUT,
+                subject: String::new(),
+                detail: "Your bitrate is too high for a {seconds} s delay, so Mora lowered it for this stream.",
+                fields: fields([("seconds", (chosen_ms / 1000).to_string())]),
             });
         }
 
@@ -242,7 +281,7 @@ impl HealthLog {
         // A timing reset raises the delay by itself; that is reported above, not as a change.
         let reset_ms = timing_reset_ms.saturating_sub(prev_relay.timing_reset_ms) as i64;
         let prev_delay_ms = prev_relay.delay_ms + reset_ms;
-        if (delay_ms - prev_delay_ms).abs() >= DELAY_STEP_MS {
+        if prev_relay.output_started && (delay_ms - prev_delay_ms).abs() >= DELAY_STEP_MS {
             let from = (prev_delay_ms as f64 / 1000.0).round() as i64;
             let to = (delay_ms as f64 / 1000.0).round() as i64;
             if from != to {
@@ -266,11 +305,11 @@ impl HealthLog {
             }
         }
 
-        for d in dests {
+        for (d, recovered) in dests.iter().zip(recovered) {
             let was = prev.dests.iter().find(|(id, _, _, _)| *id == d.id);
             if let Some((_, prev_state, prev_dropped, prev_skips)) = was {
                 if *prev_state != d.state {
-                    if d.state == "live" {
+                    if recovered {
                         self.push(HealthEvent {
                             destination_id: d.id.clone(),
                             count: 0,
@@ -289,6 +328,7 @@ impl HealthLog {
                             subject: d.name.clone(),
                             detail: match d.state.as_str() {
                                 "retrying" => "Disconnected. Reconnecting.",
+                                "stalled" => "Not responding. No video is getting through.",
                                 "off" => "Switched off.",
                                 _ => "Stopped ({state}).",
                             },
@@ -452,6 +492,7 @@ mod tests {
         RelayObservation {
             forced_cuts,
             delay_ms,
+            output_started: true,
             ..RelayObservation::default()
         }
     }
@@ -487,6 +528,69 @@ mod tests {
             "a down event must say what happens next: {}",
             said(&ev[1])
         );
+    }
+
+    #[test]
+    fn starting_a_stream_with_a_delay_is_not_a_recovery_or_a_replay() {
+        let mut log = HealthLog::default();
+        let filling = |delay_ms, output_started| RelayObservation {
+            output_started,
+            ..relay(0, delay_ms)
+        };
+        log.observe(0, filling(0, false), &[dest("Twitch", "connecting", 0)]);
+        log.observe(30_000, filling(30_000, true), &[dest("Twitch", "live", 0)]);
+        assert!(log.events().is_empty(), "{:?}", log.events());
+        log.observe(
+            31_000,
+            filling(30_000, true),
+            &[dest("Twitch", "retrying", 0)],
+        );
+        log.observe(32_000, filling(30_000, true), &[dest("Twitch", "live", 0)]);
+        assert_eq!(log.events()[0].kind, kind::UP);
+        assert_eq!(log.events().len(), 2);
+    }
+
+    #[test]
+    fn a_stall_and_its_reconnects_read_as_one_outage() {
+        let mut log = HealthLog::default();
+        for (at, state) in [
+            (0, "live"),
+            (4_000, "stalled"),
+            (12_000, "retrying"),
+            (16_000, "stalled"),
+            (24_000, "retrying"),
+            (40_000, "live"),
+        ] {
+            log.observe(at, relay(0, 0), &[dest("Twitch", state, 0)]);
+        }
+        let ev = log.events();
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!(ev[1].kind, kind::DOWN);
+        assert!(said(&ev[1]).contains("Not responding"));
+        assert_eq!(ev[0].kind, kind::UP);
+    }
+
+    #[test]
+    fn a_lowered_delay_says_why_once_per_chosen_delay() {
+        let mut log = HealthLog::default();
+        let at = |chosen_ms, lowered_to_ms| RelayObservation {
+            chosen_ms,
+            lowered_to_ms,
+            ..relay(0, 90_000)
+        };
+        for (chosen, lowered) in [
+            (120_000, None),
+            (120_000, Some(90_000)),
+            (120_000, Some(88_000)),
+            (100_000, Some(88_000)),
+            (88_000, None),
+        ] {
+            log.observe(0, at(chosen, lowered), &[]);
+        }
+        let ev = log.events();
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert!(said(&ev[1]).contains("120 s delay"));
+        assert!(said(&ev[0]).contains("100 s delay"));
     }
 
     #[test]

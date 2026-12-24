@@ -5,6 +5,20 @@ const MANIFEST: &str = "destinations-active-v2";
 const LEGACY: &str = "destination-";
 pub(crate) const UNAVAILABLE: &str = "Could not read saved outputs. Restart Mora and try again.";
 
+/// Every account an output list has been saved under.
+pub(crate) fn accounts() -> Vec<String> {
+    let mut accounts = vec![MANIFEST.to_owned()];
+    for prefix in [LEGACY, Bank::A.key(), Bank::B.key()] {
+        accounts.extend((0..MAX_TARGETS).map(|slot| format!("{prefix}{slot}")));
+    }
+    accounts
+}
+
+/// Windows keeps at most 2,560 bytes of UTF-16 in one credential, which holds one output.
+pub(crate) fn fits(destination: &Destination) -> bool {
+    serde_json::to_string(destination).is_ok_and(|value| value.encode_utf16().count() * 2 <= 2_560)
+}
+
 trait Credentials {
     fn read(&self, name: &str) -> Result<Option<String>, String>;
     fn write(&self, name: &str, value: &str) -> Result<(), String>;

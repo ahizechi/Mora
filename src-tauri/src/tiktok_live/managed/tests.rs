@@ -26,6 +26,7 @@ struct Provider {
     plain_ingest: std::sync::atomic::AtomicBool,
     fail_end: std::sync::atomic::AtomicBool,
     end_auth: std::sync::atomic::AtomicBool,
+    end_busy: std::sync::atomic::AtomicBool,
     ineligible: std::sync::atomic::AtomicBool,
     start_status: std::sync::atomic::AtomicU16,
     /// Replaces the whole `/tiktok/info` reply when set.
@@ -82,6 +83,8 @@ async fn end(State(p): State<Arc<Provider>>) -> (axum::http::StatusCode, Json<Va
     (
         if p.end_auth.load(std::sync::atomic::Ordering::Relaxed) {
             axum::http::StatusCode::UNAUTHORIZED
+        } else if p.end_busy.load(std::sync::atomic::Ordering::Relaxed) {
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
         } else {
             axum::http::StatusCode::OK
         },
@@ -304,6 +307,36 @@ async fn invalid_ingest_still_retains_room_id_for_cleanup() {
 }
 
 #[tokio::test]
+async fn a_room_that_cannot_be_used_keeps_its_reason_and_every_watcher_sees_it() {
+    let (s, p, _, task) = fixture().await;
+    s.connect("secret-token".into()).await.unwrap();
+    let mut state = crate::tests::app_state_gated();
+    state.tiktok = Some(s.clone());
+    *state.destinations.lock().await = vec![crate::Destination {
+        id: "dest".into(),
+        name: "TikTok".into(),
+        orientation: "vertical".into(),
+        tiktok: Some(settings()),
+        url: String::new(),
+        enabled: true,
+    }];
+    p.invalid_ingest
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..3 {
+        s.observe(Some(("dest", settings())), true, true).await;
+        let snap = s.snapshot().await;
+        assert!(snap.error.unwrap().contains("invalid stream address"));
+        let seen = crate::observed_outputs(&state, Vec::new()).await;
+        assert_eq!((seen.len(), seen[0].state), (1, "error"));
+    }
+    assert_eq!(*p.calls.lock().unwrap(), vec!["start", "end"]);
+    // The next broadcast has not tried yet, so nothing is wrong with it.
+    s.observe(None, false, false).await;
+    assert!(crate::observed_outputs(&state, Vec::new()).await.is_empty());
+    task.abort();
+}
+
+#[tokio::test]
 async fn failed_end_retains_identity_and_backoff_without_duplicate_start() {
     let (s, p, store, task) = fixture().await;
     s.connect("secret-token".into()).await.unwrap();
@@ -321,6 +354,52 @@ async fn failed_end_retains_identity_and_backoff_without_duplicate_start() {
     recovered.observe(None, false, false).await;
     assert_eq!(*p.calls.lock().unwrap(), vec!["start", "end", "end"]);
     assert!(!recovered.snapshot().await.needs_recovery);
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_new_broadcast_gets_its_own_attempt_when_the_last_room_ends_late() {
+    let (s, p, _, task) = fixture().await;
+    s.connect("secret-token".into()).await.unwrap();
+    s.observe(Some(("dest", settings())), true, true).await;
+    p.end_busy.store(true, std::sync::atomic::Ordering::Relaxed);
+    s.observe(None, false, false).await;
+    p.end_busy
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(16)).await;
+    tokio::time::resume();
+    // The next broadcast is already on air when the last room's End goes through.
+    s.observe(Some(("dest", settings())), true, true).await;
+    s.observe(Some(("dest", settings())), true, true).await;
+    assert_eq!(
+        *p.calls.lock().unwrap(),
+        vec!["start", "end", "end", "start"]
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn cancelling_a_sign_in_on_air_keeps_why_tiktok_is_off() {
+    let (s, p, _, task) = fixture().await;
+    s.connect("secret-token".into()).await.unwrap();
+    p.invalid_ingest
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    s.observe(Some(("dest", settings())), true, true).await;
+    s.observe(Some(("dest", settings())), true, true).await;
+    let before = s.snapshot().await;
+    assert_eq!(before.phase, "error");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    s.await_callback(listener, port, "verifier".into()).await;
+    assert_eq!(s.snapshot().await.phase, "connecting");
+    tokio::task::yield_now().await;
+    s.cancel_login().await.unwrap();
+    while s.snapshot().await.phase == "connecting" {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let after = s.snapshot().await;
+    assert_eq!((after.phase, after.error), (before.phase, before.error));
     task.abort();
 }
 

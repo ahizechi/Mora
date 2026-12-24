@@ -9,15 +9,16 @@
   const DATA_IMAGE = /^data:image\/(?:png|gif|webp);base64,[A-Za-z0-9+/=]+$/;
 
   const NS = "http://www.w3.org/2000/svg";
-  // Simplified platform marks drawn locally. No image or network request is made.
+  // The platforms' own marks (shapes from Simple Icons, CC0), scaled from their 24 px grid. No image or network request is made.
   const MARKS = {
     twitch:
-      '<path fill-rule="evenodd" d="M2.5 1H14v8.2L10.6 12.6H8L5.6 15H4.4v-2.4H2.5zM7 4h1.4v4H7zm3.4 0h1.4v4h-1.4z"/>',
+      '<path fill-rule="evenodd" transform="scale(.66667)" d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/>',
     youtube:
-      '<path fill-rule="evenodd" d="M3.4 2.6h9.2A2.4 2.4 0 0 1 15 5v6a2.4 2.4 0 0 1-2.4 2.4H3.4A2.4 2.4 0 0 1 1 11V5a2.4 2.4 0 0 1 2.4-2.4zM6.5 5.2v5.6L11 8z"/>',
+      '<path fill-rule="evenodd" transform="scale(.66667)" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>',
     tiktok:
-      '<path d="M9 1h2.3c.2 1.7 1.3 2.8 3 3v2.3a5.3 5.3 0 0 1-3-1V10.6A4.4 4.4 0 1 1 6.9 6.2v2.4a2 2 0 1 0 2.1 2z"/>',
-    kick: '<path d="M2 1.5h4v4h1.6V3.5h1.8V1.5H14v4h-2v2h-2v1h2v2h2v4H9.4v-2H7.6v-2H6v4H2z"/>',
+      '<path fill-rule="evenodd" transform="scale(.66667)" d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/>',
+    kick:
+      '<path fill-rule="evenodd" transform="scale(.66667)" d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"/>',
   };
   const PLATFORM = {
     twitch: "Twitch",
@@ -231,8 +232,8 @@
     return el;
   }
 
-  // A chat GIF reads as its caption until the guarded local copy loads. With reduced motion
-  // it stays on the first frame; the source is same-origin or data:, so drawing it is allowed.
+  // A chat GIF reads as its caption until the guarded local copy loads. It always plays, like
+  // animated emotes: Windows animations may be off while chat GIFs still move.
   function gifNode(part, loadImage, onShown) {
     const caption = String(part.text || "");
     const node = document.createElement("span");
@@ -246,23 +247,9 @@
       img.alt = label;
       img.decoding = "async";
       img.onload = () => {
-        let shown = img;
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches && img.naturalWidth && img.naturalHeight) {
-          const scale = Math.min(1, 640 / img.naturalWidth, 360 / img.naturalHeight);
-          const still = document.createElement("canvas");
-          still.width = Math.max(1, Math.round(img.naturalWidth * scale));
-          still.height = Math.max(1, Math.round(img.naturalHeight * scale));
-          const context = still.getContext("2d");
-          if (context) {
-            context.drawImage(img, 0, 0, still.width, still.height);
-            still.setAttribute("role", "img");
-            still.setAttribute("aria-label", label);
-            shown = still;
-          }
-        }
         node.title = label;
         node.classList.add("loaded");
-        node.replaceChildren(shown);
+        node.replaceChildren(img);
         if (onShown) onShown(node);
       };
       img.src = url;
@@ -299,28 +286,31 @@
 
   // Chat events arrive as a code and its fields; each page words them in the viewer's language.
   const EVENT = {
-    sub: "Subscribed", resub: "Resubscribed", upgrade: "Subscription upgraded",
-    announcement: "Announcement", viewermilestone: "Viewer milestone", bitsbadgetier: "Bits milestone",
+    sub: "Subscribed", resub: "Resubscribed",
+    giftupgrade: "Continued their gifted sub", primeupgrade: "Switched from Prime to a paid sub",
+    announcement: "Announcement", viewermilestone: "Viewer milestone",
     superchat: "Super Chat", sticker: "Super Sticker", membership: "Membership",
-    member: "New member", member_upgrade: "Membership upgraded", milestone: "Member milestone",
-    gift_received: "Gift membership received", follow: "Followed", share: "Shared the LIVE", join: "Joined", like: "Liked",
+    member: "Became a member", member_upgrade: "Upgraded their membership",
+    gift_received: "Received a gifted membership", follow: "Followed", share: "Shared the LIVE", join: "Joined the LIVE", like: "Liked the LIVE",
   };
-  const WITH_MONTHS = new Set(["sub", "resub", "milestone"]);
   const WITH_TIER = new Set(["sub", "resub", "member", "member_upgrade", "milestone", "giftmember", "gift_received"]);
   const TWITCH_TIER = /^(?:Prime|Tier [1-3])$/;
   function eventLabel(event, locale) {
     const {t, count} = locale, n = Number(event.count) || 0;
     let text = {
+      resub: () => event.months ? count(event.months, "Subscribed for {count} month", "Subscribed for {count} months") : t("Resubscribed"),
       bits: () => count(n, "Cheered {count} bit", "Cheered {count} bits"),
       subgift: () => t("Gifted a sub to {recipient}", {recipient: event.recipient || ""}),
       submysterygift: () => count(n, "Gifted {count} sub", "Gifted {count} subs"),
       raid: () => count(n, "Raided with {count} viewer", "Raided with {count} viewers"),
+      watchstreak: () => n ? count(n, "Watched {count} stream in a row", "Watched {count} streams in a row") : t("Watch streak"),
+      bitsbadgetier: () => n ? count(n, "Earned the {count} bit badge", "Earned the {count} bits badge") : t("Bits milestone"),
+      milestone: () => event.months ? count(event.months, "Member for {count} month", "Member for {count} months") : t("Member milestone"),
       giftmember: () => n ? count(n, "Gifted {count} membership", "Gifted {count} memberships") : t("Gift memberships"),
       gift: () => t("Sent {gift}", {gift: event.item || t("Gift")}),
     }[event.code]?.() ?? (EVENT[event.code] ? t(EVENT[event.code]) : "");
     if ((event.code === "gift" || event.code === "like") && n > 1) text += " ×" + locale.number(n);
     const details = [];
-    if (WITH_MONTHS.has(event.code) && event.months) details.push(count(event.months, "{count} month", "{count} months"));
     if (WITH_TIER.has(event.code) && event.tier) details.push(TWITCH_TIER.test(event.tier) ? t(event.tier) : event.tier);
     if (event.amount) details.push(event.amount);
     return [text, ...details].filter(Boolean).join(" · ");

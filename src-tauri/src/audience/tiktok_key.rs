@@ -1,6 +1,7 @@
 //! Chat credentials are write-only outside the backend, in separate vault entries.
 use std::sync::Arc;
-const ACCOUNT: &str = "audience-tiktok-euler-v1";
+pub(super) const YOUTUBE_ACCOUNT: &str = "audience-youtube-api-v1";
+pub(super) const ACCOUNT: &str = "audience-tiktok-euler-v1";
 const ERROR: &str =
     "Could not access the saved TikTok chat key. Check Windows Credential Manager and try again.";
 pub(super) trait Store: Send + Sync {
@@ -90,7 +91,7 @@ impl Default for Credentials {
 impl Credentials {
     pub fn youtube() -> Self {
         Self {
-            account: "audience-youtube-api-v1".into(),
+            account: YOUTUBE_ACCOUNT.into(),
             error: "Could not access the saved YouTube API key. Check Windows Credential Manager and try again.",
         }
     }
