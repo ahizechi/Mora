@@ -13,8 +13,8 @@ Free and open source, for Windows.
 
 Mora sits between OBS and your streaming platforms. OBS sends one stream to Mora on your PC,
 Mora holds it for as long as you choose, then sends it on to Twitch, YouTube, TikTok, Kick or
-any RTMP server. You can add, change or remove the delay at any time without stopping your
-stream.
+any RTMP server. You can add, change or remove the delay at any time while you're live, without
+stopping your stream.
 
 ```
 OBS  ──►  Mora (holds it for the delay you choose)  ──►  Twitch · YouTube · TikTok · Kick · RTMP
@@ -24,6 +24,9 @@ OBS  ──►  Mora (holds it for the delay you choose)  ──►  Twitch · Y
   <img src="images/live.png" alt="Mora's Live screen with a 30 second delay" width="49%">
   <img src="images/languages.png" alt="Mora's Live screen in Spanish with a 30 second delay" width="49%">
 </p>
+
+The pictures on this page show Mora 4.0, the next version. The download is 3.1.0 for now, and it
+updates itself when 4.0 is out.
 
 ## Download
 
@@ -62,19 +65,20 @@ longest delay is 2 minutes by default. You can change it to 1 or 3 minutes in Se
 - **Adding delay** replays the last few seconds, so viewers see them again.
 - **Removing delay** jumps ahead to live, so viewers skip those seconds.
 - **Undo** goes back to the delay you had before.
-- **When you stop streaming,** Mora keeps sending the seconds viewers haven't seen yet, so your
+- **When you stop streaming in OBS,** Mora keeps sending the seconds viewers haven't seen yet, so your
   ending isn't cut off.
 
 ### Stream everywhere at once
 
 Add up to 8 outputs: Twitch, YouTube, TikTok, Kick, or any RTMP or RTMPS server. Each output
-has its own key, and you can switch it on or off while you're live. Switching one on starts
-Mora if it isn't already running. If one platform drops, the others keep going and Mora keeps
+has its own settings, and you can switch it on or off while you're live. TikTok through Streamlabs
+is the exception: change that one before you stream. Switching an output on starts Mora if it isn't
+already running. If one platform drops, the others keep going and Mora keeps
 reconnecting the one that dropped. Outputs and Health show what went wrong.
 
 <p>
-  <img src="images/outputs.png" alt="Outputs: Twitch, YouTube, TikTok and Kick, all live" width="49%">
-  <img src="images/setup.png" alt="Setup: send OBS to Mora, choose where to stream, check OBS settings" width="49%">
+  <img src="images/outputs.png" alt="Outputs: Twitch, YouTube, TikTok and Kick, all live, with TikTok in vertical" width="49%">
+  <img src="images/setup.png" alt="Setup: OBS connected to Mora and on to four platforms, with vertical video ready for TikTok" width="49%">
 </p>
 
 ### Vertical video for TikTok, Shorts and Reels
@@ -101,24 +105,40 @@ Read Twitch, YouTube, TikTok and Kick chat together:
 Super Chats, subscriptions, gifts, badges, and 7TV, BetterTTV and FrankerFaceZ emotes all show
 up. You can hide people, highlight words and choose what appears on stream.
 
+<p>
+  <img src="images/chat.png" alt="Chat: Twitch, YouTube, TikTok and Kick chats connected" width="49%">
+  <img src="images/chat-dock.png" alt="The chat dock with messages from four platforms, and the viewers dock with a total and a count for each" width="49%">
+</p>
+
 ### Overlays
 
 A **delay badge** shows viewers LIVE or the delay they actually have. An **on-stream chat**
-shows your combined chat. Add either one to any OBS scene as a browser source from
+shows chat from the platforms you choose. Add either one to any OBS scene as a browser source from
 **Chat → On stream**.
 
-<p>
-  <img src="images/chat.png" alt="Twitch, YouTube, TikTok and Kick chats connected, with an example chat" width="49%">
-  <img src="images/health.png" alt="Health: four outputs live, both inputs receiving, four chats connected" width="49%">
-</p>
+<img src="images/chat-on-stream.png" alt="On-stream chat and the delay badge showing a 30 second delay" width="49%">
 
 ### Health, shortcuts and alerts
 
 - **Health:** one page shows every output, input and chat, and tells you what to do when one
-  isn't working. It also keeps a summary and the event history of your last stream.
+  isn't working. It also keeps a summary of your last stream.
 - **Shortcuts:** keyboard shortcuts for a 30 s, 60 s or 2 min delay, going back to live and
   skipping ahead. They work with a Stream Deck too.
 - **Alerts:** sounds and Windows notifications when an output drops or OBS stops sending.
+
+<p>
+  <img src="images/health.png" alt="Health: landscape and vertical video arriving, four outputs live and four chats connected" width="49%">
+  <img src="images/health-last-stream.png" alt="Last stream: 3 h 12 min, no problems, viewers for each platform and a timeline of the delay" width="49%">
+</p>
+
+### Your colours
+
+Pick a theme and an accent colour, or mix your own, in **Settings → Appearance**.
+
+<p>
+  <img src="images/appearance.png" alt="Appearance settings with themes, accents and a preview" width="49%">
+  <img src="images/live-slate.png" alt="Mora's Live screen in the Slate theme with the Sky accent" width="49%">
+</p>
 
 ### Five languages
 
@@ -141,7 +161,8 @@ It covers the window, alerts, the chat dock, the overlays and the setup guide.
 2. **Check your OBS settings.** Turn **Enhanced Broadcasting** off, and use H.264 video, AAC
    audio, CBR and a 2-second keyframe interval.
 3. **Add where you stream.** Open **Outputs**, press **Add output**, pick the platform and paste
-   its stream key. Mora tells you where each platform keeps its key.
+   its stream key. Kick, TikTok and custom servers also need the server address. Mora tells you
+   where each platform keeps them.
 4. **Go live.** Start streaming in OBS, then change the delay in Mora whenever you like.
 
 The full setup guide opens from Setup or Settings and works offline. Each release also includes
@@ -151,7 +172,10 @@ it as `setup-guide.html`.
 
 - Windows 10 or 11, 64-bit.
 - OBS Studio or Streamlabs Desktop. Vertical video needs OBS 31.1 or newer.
-- A stream key for each platform, or TikTok LIVE access through Streamlabs.
+- A stream key for each platform (Kick and TikTok also give you a server address), or TikTok LIVE
+  access through Streamlabs.
+- For YouTube chat, a YouTube API key or the experimental no-key option. For TikTok chat, an
+  Euler Stream key. Twitch and Kick chat need neither.
 - Enough upload speed. Mora sends a full copy of your stream to each platform, so two platforms
   at 8000 kbps need about 17 Mbps of steady upload.
 
