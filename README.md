@@ -7,9 +7,9 @@ Free and open source, for Windows.
 [![Join the Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/JtQRMeSfvD)
 [![Donate SOL](https://img.shields.io/badge/Donate-SOL-9945FF?style=for-the-badge&logo=solana&logoColor=white)](#support-mora)
 
-[![Mora's launch video: changing the delay from 0 to 30 seconds, then 2 minutes, then back to live](images/launch-preview.webp)](images/mora-launch.mp4)
+[![Mora's launch video: change the delay while live, stream to every platform, read every chat in OBS, and pick a theme](images/launch-video.webp)](https://github.com/ahizechi/Mora/raw/main/images/mora-launch.mp4)
 
-**[▶ Watch the launch video](images/mora-launch.mp4)** (1 minute, with sound)
+**[Download the launch video with sound](https://github.com/ahizechi/Mora/raw/main/images/mora-launch.mp4)** (1 minute, 9 MB)
 
 Mora sits between OBS and your streaming platforms. OBS sends one stream to Mora on your PC,
 Mora holds it for as long as you choose, then sends it on to Twitch, YouTube, TikTok, Kick or
