@@ -25,7 +25,7 @@ body:
     attributes:
       label: Which platforms were involved?
       multiple: true
-      options: [Twitch, YouTube, TikTok, Kick, Another RTMP server, None]
+      options: [Twitch, YouTube, TikTok, Kick, Another RTMP server, Not about a platform]
   - type: textarea
     id: report
     attributes:
