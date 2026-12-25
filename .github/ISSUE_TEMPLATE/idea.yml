@@ -1,0 +1,11 @@
+name: Suggest an idea
+description: Ask for a new feature or a change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Mora to do?
+      description: Tell us what you're trying to do on your stream and what gets in the way today.
+    validations:
+      required: true

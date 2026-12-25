@@ -187,9 +187,10 @@ it as `setup-guide.html`.
 
 - **Something not working?** Open **Health**. It says what's wrong and what to do next.
 - **Want to chat or ask something?** Join the [Discord server](https://discord.gg/JtQRMeSfvD).
-- **Found a problem?** [Open an issue](https://github.com/ahizechi/Mora/issues). If it helps, include
+- **Found a problem?** [Open an issue](https://github.com/ahizechi/Mora/issues/new/choose). If it helps, include
   the report from **Settings → About → Report a problem**. Mora removes your keys from it,
   but issues are public, so read it before you post.
+- **Found a security problem?** Report it privately: see [SECURITY.md](SECURITY.md).
 - **What changed?** Open **Settings → About → What's new**, or see the
   [releases](https://github.com/ahizechi/Mora/releases).
 
@@ -221,6 +222,8 @@ Run the tests with `cargo test --workspace`.
 - Twitch badge sign-in needs a Client ID from your own
   [Twitch application](https://dev.twitch.tv/console/apps). Set `MORA_TWITCH_CLIENT_ID` to it
   before you build, or leave it out and the rest of Mora works as normal.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Folder | What's in it |
 | --- | --- |

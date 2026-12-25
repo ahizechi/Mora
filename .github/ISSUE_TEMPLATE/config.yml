@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question on Discord
+    url: https://discord.gg/JtQRMeSfvD
+    about: Get help with setup, or chat with other people who use Mora.
+  - name: Report a security problem
+    url: https://github.com/ahizechi/Mora/security/advisories/new
+    about: Send it privately. Please don't open a public issue.

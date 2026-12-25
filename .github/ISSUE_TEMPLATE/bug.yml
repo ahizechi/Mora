@@ -1,0 +1,34 @@
+name: Something isn't working
+description: Report a problem with Mora.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Never paste a stream key, password or API key.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Mora did instead. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mora version
+      description: It's in Settings → About.
+      placeholder: 4.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Which platforms were involved?
+      multiple: true
+      options: [Twitch, YouTube, TikTok, Kick, Another RTMP server, None]
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from Mora
+      description: Press Settings → About → Report a problem, then paste here. Mora removes your keys, but read it before you post.
+      render: text
