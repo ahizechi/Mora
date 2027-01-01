@@ -1023,6 +1023,8 @@
   "Ending your TikTok stream…": "Finalizando tu directo de TikTok…",
   "Close OBS, then select Set up again.": "Cierra OBS y vuelve a pulsar Configurar.",
   "Done. Open OBS and start streaming.": "Listo. Abre OBS y empieza a transmitir.",
+  "OBS already sends to Mora. Set up adds Twitch VOD Track to its output settings.": "OBS ya envía a Mora. Configurar añade la Pista VOD de Twitch a sus ajustes de salida.",
+  "Done. In OBS, turn on Twitch VOD Track in Settings → Output.": "Listo. En OBS, activa la Pista VOD de Twitch en Ajustes → Salida.",
   "Mora found no OBS profile. Open OBS once, close it, then try again.": "Mora no encontró ningún perfil de OBS. Abre OBS una vez, ciérralo y vuelve a intentarlo.",
   "Another app is using port {port}, which OBS needs to reach Mora. Close that app, then try again.": "Otra aplicación usa el puerto {port}, que OBS necesita para llegar a Mora. Ciérrala y vuelve a intentarlo.",
   "Back up settings": "Guardar copia",

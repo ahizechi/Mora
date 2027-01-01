@@ -234,7 +234,15 @@ dl.fixes > dd { margin: 2px 0 0; padding-bottom: 14px; border-bottom: 1px solid 
   <dt>Abtastrate</dt><dd>48 kHz <span>(in OBS heißt das Feld „Sample Rate“)</span></dd>
   <dt>Kanäle</dt><dd>Stereo</dd>
 </dl>
-<p>Zeigt OBS <b>Enhanced Broadcasting</b> oder <b>Mehrspur-Video</b>, schalten Sie es aus. Mora braucht genau eine Video- und eine Audiospur.</p>
+<p>Zeigt OBS <b>Enhanced Broadcasting</b> oder <b>Mehrspur-Video</b>, schalten Sie es aus. Mora braucht genau eine Video- und eine Audiospur, dazu die Twitch-VOD-Spur, wenn Sie sie nutzen.</p>
+
+<h4>Musik aus Ihren Twitch-VODs heraushalten</h4>
+<p>OBS ab Version 30.2 kann Twitch eine zweite Audiospur für das VOD senden. Mora verzögert sie zusammen mit dem Stream und sendet sie nur an Twitch.</p>
+<ol class="do">
+  <li>Schließen Sie OBS. Öffnen Sie in Mora <b>Einrichtung</b>, klicken Sie neben <b>OBS mit Mora verbinden</b> auf <b>Einrichten</b> und dann neben <b>OBS für mich einrichten</b> auf <b>Einrichten</b>.</li>
+  <li>Öffnen Sie in OBS <b>Einstellungen → Ausgabe → Stream</b>, aktivieren Sie <b>Twitch-VOD-Spur</b> und wählen Sie Spur <b>2</b>. Der Stream selbst nutzt Spur 1.</li>
+  <li>Öffnen Sie <b>Bearbeiten → Erweiterte Audioeigenschaften</b>. Aktivieren Sie Spur <b>1</b> für alles, was live zu hören ist, und Spur <b>2</b> für alles außer der Musik.</li>
+</ol>
 
 <h4>Wenn keine Verbindung zustande kommt</h4>
 <dl class="fixes">

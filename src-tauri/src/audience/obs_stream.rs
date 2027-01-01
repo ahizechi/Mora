@@ -1,7 +1,9 @@
 //! Points the streamer's OBS profile at Mora: Settings → Stream → Custom, Mora's server and key.
 //! OBS reads the profile once at startup and keeps it in memory, so Mora writes only while OBS
 //! is closed, after backing the files up beside them.
-use super::obs_dock::{back_up, ini_path, ini_value, located, portable_config, AddResult};
+use super::obs_dock::{
+    back_up, ini_path, ini_value, ini_with, located, portable_config, AddResult,
+};
 use crate::files::atomic_replace;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -24,11 +26,33 @@ pub struct Status {
     pub current: bool,
     /// The profile's name as OBS shows it.
     pub profile: String,
+    /// OBS offers its Twitch VOD Track while it sends to Mora.
+    pub vod_track: bool,
 }
 
-/// The folder of the profile OBS opens next. `[Locations] Profiles` can move the profiles
+/// OBS shows and sends its Twitch VOD Track to a custom server only with this setting
+/// (`AdvancedOutput::VodTrackMixerIdx`, `OBSBasicSettings::UpdateVodTrackSetting`), which it has
+/// no control for. The streamer still turns the track itself on in Output settings.
+const VOD_TRACK: (&str, &str) = ("General", "EnableCustomServerVodTrack");
+
+fn offers_vod_track(settings: &str) -> bool {
+    // As `config_get_bool` reads it.
+    ini_value(settings, VOD_TRACK.0, VOD_TRACK.1).is_some_and(|value| {
+        value.eq_ignore_ascii_case("true") || value.parse::<u64>().is_ok_and(|n| n != 0)
+    })
+}
+
+/// Where OBS keeps what Mora sets up.
+struct Found {
+    /// `user.ini`, or `global.ini` before OBS 31, and its text.
+    settings: PathBuf,
+    settings_text: String,
+    profile: PathBuf,
+}
+
+/// OBS's own settings and the folder of the profile it opens next. `[Locations] Profiles` can move the profiles
 /// (`OBSApp::InitGlobalConfig`); a portable OBS always keeps them in its own config folder.
-fn profile_dir(appdata: &Path, obs_exe: Option<&Path>) -> Result<PathBuf, String> {
+fn find(appdata: &Path, obs_exe: Option<&Path>) -> Result<Found, String> {
     let (settings, profiles) = match obs_exe.and_then(portable_config) {
         Some(config) => {
             let root = config.join("obs-studio");
@@ -45,7 +69,8 @@ fn profile_dir(appdata: &Path, obs_exe: Option<&Path>) -> Result<PathBuf, String
             (root("Configuration"), root("Profiles"))
         }
     };
-    let ini = fs::read_to_string(ini_path(&settings)).map_err(|_| NO_PROFILE)?;
+    let settings = ini_path(&settings);
+    let ini = fs::read_to_string(&settings).map_err(|_| NO_PROFILE)?;
     let name = ini_value(&ini, "Basic", "ProfileDir").unwrap_or_else(|| "Untitled".into());
     // The value names one folder; anything else would leave OBS's profiles.
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
@@ -53,7 +78,11 @@ fn profile_dir(appdata: &Path, obs_exe: Option<&Path>) -> Result<PathBuf, String
     }
     let dir = profiles.join("basic").join("profiles").join(name);
     if dir.join("basic.ini").is_file() {
-        Ok(dir)
+        Ok(Found {
+            settings,
+            settings_text: ini,
+            profile: dir,
+        })
     } else {
         Err(NO_PROFILE.into())
     }
@@ -122,10 +151,12 @@ pub(super) fn status(
     obs_exe: Option<&Path>,
     target: &Target,
 ) -> Result<Status, String> {
-    let (service, basic, profile) = load(&profile_dir(appdata, obs_exe)?)?;
+    let found = find(appdata, obs_exe)?;
+    let (service, basic, profile) = load(&found.profile)?;
     Ok(Status {
         current: sends_to(&service, target) && without_account(&basic).is_none(),
         profile,
+        vod_track: offers_vod_track(&found.settings_text),
     })
 }
 
@@ -136,11 +167,16 @@ pub(super) fn set_up(
     mut observe: impl FnMut() -> (Result<bool, String>, Option<PathBuf>),
 ) -> Result<AddResult, String> {
     let (running, exe) = observe();
-    let dir = profile_dir(appdata, exe.as_deref())?;
+    let Found {
+        settings,
+        settings_text,
+        profile: dir,
+    } = find(appdata, exe.as_deref())?;
     let (service, basic, _) = load(&dir)?;
     let points_here = sends_to(&service, target);
     let account = without_account(&basic);
-    if points_here && account.is_none() {
+    let vod_track = offers_vod_track(&settings_text);
+    if points_here && account.is_none() && vod_track {
         return Ok(AddResult::AlreadyAdded);
     }
     // Recheck immediately before writing: OBS may have opened while the profile was read.
@@ -170,6 +206,16 @@ pub(super) fn set_up(
     if let Some(basic) = account {
         back_up(&dir.join("basic.ini"))?;
         atomic_replace(&dir.join("basic.ini"), basic.as_bytes()).map_err(|_| UNWRITABLE)?;
+    }
+    if !vod_track {
+        // OBS rewrites this file as it opens and closes, and the writes above took time.
+        if observe().0? {
+            return Ok(AddResult::ObsOpen);
+        }
+        let settings_text = read(&settings)?.ok_or(UNREADABLE)?;
+        back_up(&settings)?;
+        let text = ini_with(&settings_text, VOD_TRACK.0, VOD_TRACK.1, "true");
+        atomic_replace(&settings, text.as_bytes()).map_err(|_| UNWRITABLE)?;
     }
     Ok(AddResult::Added)
 }
@@ -272,6 +318,80 @@ mod tests {
         );
         assert_eq!(obs.read("service.mora-backup.json"), TWITCH);
         assert_eq!(obs.read("service.mora-backup-2.json"), kick);
+    }
+
+    /// Someone Mora already set up gets the Twitch VOD Track option without losing anything.
+    #[test]
+    fn set_up_adds_the_twitch_vod_track_option_to_obs() {
+        let obs = Obs::new("");
+        let settings = obs.0.join("obs-studio/user.ini");
+        let added = |status: Status| (status.current, status.vod_track);
+        let now = || added(status(&obs.0, None, &target("one")).unwrap());
+        set_up(&obs.0, &target("one"), closed).unwrap();
+        assert_eq!(now(), (true, true));
+
+        for (before, after) in [
+            (
+                "\u{feff}[General]\r\nLanguage=en-US\r\n\r\n[Basic]\r\nProfileDir=Main_show\r\n",
+                "\u{feff}[General]\r\nLanguage=en-US\r\n\r\nEnableCustomServerVodTrack=true\r\n[Basic]\r\nProfileDir=Main_show\r\n",
+            ),
+            (
+                "[Basic]\nProfileDir=Main_show\n[General]\nenablecustomservervodtrack=false\nLast=1\n",
+                "[Basic]\nProfileDir=Main_show\n[General]\nEnableCustomServerVodTrack=true\nLast=1\n",
+            ),
+            (
+                "[General]\nEnableCustomServerVodTrack=false\n[Basic]\nProfileDir=Main_show\n[General]\nEnableCustomServerVodTrack=true\n",
+                "[General]\nEnableCustomServerVodTrack=true\n[Basic]\nProfileDir=Main_show\n[General]\nEnableCustomServerVodTrack=true\n",
+            ),
+            (
+                "\u{feff}[Basic]\r\nProfileDir=Main_show",
+                "\u{feff}[Basic]\r\nProfileDir=Main_show\r\n[General]\r\nEnableCustomServerVodTrack=true\r\n",
+            ),
+        ] {
+            fs::write(&settings, before).unwrap();
+            let service = obs.read("service.json");
+            assert_eq!(now(), (true, false));
+            assert_eq!(
+                set_up(&obs.0, &target("one"), || (Ok(true), None)).unwrap(),
+                AddResult::ObsOpen
+            );
+            assert_eq!(fs::read_to_string(&settings).unwrap(), before);
+            assert_eq!(
+                set_up(&obs.0, &target("one"), closed).unwrap(),
+                AddResult::Added
+            );
+            assert_eq!(fs::read_to_string(&settings).unwrap(), after);
+            assert_eq!(obs.read("service.json"), service);
+            assert_eq!(now(), (true, true));
+            assert_eq!(
+                set_up(&obs.0, &target("one"), closed).unwrap(),
+                AddResult::AlreadyAdded
+            );
+        }
+        assert!(
+            obs.0.join("obs-studio/user.mora-backup.ini").is_file(),
+            "the settings from before Mora are kept"
+        );
+        fs::write(
+            &settings,
+            "[General]\nEnableCustomServerVodTrack=1\n[Basic]\nProfileDir=Main_show\n",
+        )
+        .unwrap();
+        assert_eq!(now(), (true, true), "OBS reads 1 as on");
+
+        // OBS opening while Mora writes the profile keeps its own settings file.
+        let before = "[Basic]\nProfileDir=Main_show\n";
+        fs::write(&settings, before).unwrap();
+        let mut calls = 0;
+        let opening = || {
+            calls += 1;
+            (Ok(calls > 2), None)
+        };
+        assert_eq!(
+            set_up(&obs.0, &target("two"), opening).unwrap(),
+            AddResult::ObsOpen
+        );
+        assert_eq!(fs::read_to_string(&settings).unwrap(), before);
     }
 
     #[test]

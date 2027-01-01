@@ -14,6 +14,8 @@
 //! `SoundFormat == 10` (`0b1010`), whose top bit is already 1. Enhanced audio is
 //! instead signalled by the `SoundFormat` nibble being `9`. Both are handled below.
 
+use crate::buffer::Track;
+
 /// FourCC codec identifier carried by Enhanced-RTMP headers (e.g. `hvc1`, `av01`).
 pub type FourCc = [u8; 4];
 
@@ -116,6 +118,13 @@ pub const AVC_SEQ_HEADER: u8 = 0;
 pub const AVC_NALU: u8 = 1;
 /// `AACPacketType` = `AudioSpecificConfig`.
 pub const AAC_SEQ_HEADER: u8 = 0;
+/// `AACPacketType` = one raw AAC frame. Enhanced-RTMP's audio packet types use the same two
+/// values for a sequence start and a coded frame.
+pub const AAC_RAW: u8 = 1;
+/// Enhanced-RTMP `AudioPacketType` = multitrack; the real packet type is in the next byte.
+const EX_AUDIO_MULTITRACK: u8 = 5;
+/// The track id OBS gives its Twitch VOD Track. Track 0 is the stream's own audio.
+const VOD_TRACK_ID: u8 = 1;
 
 /// Parsed legacy AVC video tag (the only video we relay).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,9 +149,11 @@ impl VideoTag {
     }
 }
 
-/// Parsed legacy AAC audio tag (the only audio we relay).
+/// Parsed AAC audio tag: the stream's legacy AAC track, or OBS's Twitch VOD Track beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioTag {
+    /// [`Track::Audio`] or [`Track::VodAudio`].
+    pub track: Track,
     /// 2-bit `SoundRate` enum (0..=3). Never trusted for the true rate - the real
     /// 48 kHz lives in `AudioSpecificConfig`.
     pub sound_rate: u8,
@@ -171,7 +182,7 @@ pub fn parse_video_tag(payload: &[u8]) -> Result<VideoTag, ParseError> {
     // Check the Enhanced-RTMP IsExHeader bit FIRST, before trusting any nibble.
     if b0 & 0x80 != 0 {
         return Err(ParseError::Rejected(InputReject::EnhancedVideo {
-            fourcc: read_fourcc(payload),
+            fourcc: read_fourcc(payload, 1),
         }));
     }
 
@@ -198,7 +209,8 @@ pub fn parse_video_tag(payload: &[u8]) -> Result<VideoTag, ParseError> {
     })
 }
 
-/// Parse a legacy AAC audio-tag payload. Rejects Enhanced-RTMP and non-AAC.
+/// Parse an AAC audio-tag payload. Rejects non-AAC, and Enhanced-RTMP audio other than the one
+/// extra AAC track OBS sends as its Twitch VOD Track.
 pub fn parse_audio_tag(payload: &[u8]) -> Result<AudioTag, ParseError> {
     let &b0 = payload.first().ok_or(ParseError::Empty)?;
     let sound_format = (b0 >> 4) & 0x0F;
@@ -206,9 +218,7 @@ pub fn parse_audio_tag(payload: &[u8]) -> Result<AudioTag, ParseError> {
     // Enhanced audio is SoundFormat nibble 9 (NOT the top bit - legacy AAC's
     // SoundFormat 10 already sets bit 7).
     if sound_format == SOUND_FORMAT_EX_HEADER {
-        return Err(ParseError::Rejected(InputReject::EnhancedAudio {
-            fourcc: read_fourcc(payload),
-        }));
+        return parse_vod_audio_tag(payload);
     }
 
     if sound_format != SOUND_FORMAT_AAC {
@@ -228,10 +238,50 @@ pub fn parse_audio_tag(payload: &[u8]) -> Result<AudioTag, ParseError> {
         validate_aac_configuration(&payload[2..])?;
     }
     Ok(AudioTag {
+        track: Track::Audio,
         sound_rate: (b0 >> 2) & 0x03,
         sound_size: (b0 >> 1) & 0x01,
         sound_type: b0 & 0x01,
         aac_packet_type: payload[1],
+    })
+}
+
+/// OBS's Twitch VOD Track (30.2 and later, `flv_packet_audio_ex`): `SoundFormat` 9 with packet
+/// type multitrack, then one track's type and packet type, FourCC `mp4a`, the track id, and the
+/// `AudioSpecificConfig` or raw AAC frame.
+fn parse_vod_audio_tag(payload: &[u8]) -> Result<AudioTag, ParseError> {
+    let rejected = |fourcc| Err(ParseError::Rejected(InputReject::EnhancedAudio { fourcc }));
+    if payload[0] & 0x0F != EX_AUDIO_MULTITRACK {
+        return rejected(read_fourcc(payload, 1));
+    }
+    let &kind = payload.get(1).ok_or(ParseError::Truncated {
+        need: 2,
+        got: payload.len(),
+    })?;
+    let fourcc = read_fourcc(payload, 2);
+    // The high nibble is 0 for exactly one track in this message.
+    if kind >> 4 != 0 || !matches!(kind, AAC_SEQ_HEADER | AAC_RAW) {
+        return rejected(fourcc);
+    }
+    let (Some(codec), Some(&id)) = (fourcc, payload.get(6)) else {
+        return Err(ParseError::Truncated {
+            need: 7,
+            got: payload.len(),
+        });
+    };
+    if &codec != b"mp4a" || id != VOD_TRACK_ID {
+        return rejected(fourcc);
+    }
+    if kind == AAC_SEQ_HEADER {
+        validate_aac_configuration(&payload[7..])?;
+    }
+    Ok(AudioTag {
+        track: Track::VodAudio,
+        // What a legacy tag states for the 48 kHz stereo AAC required above.
+        sound_rate: 3,
+        sound_size: 1,
+        sound_type: 1,
+        aac_packet_type: kind,
     })
 }
 
@@ -272,9 +322,9 @@ fn validate_aac_configuration(config: &[u8]) -> Result<(), ParseError> {
     }
 }
 
-/// Read the FourCC that follows an Enhanced-RTMP ex-header first byte, if present.
-fn read_fourcc(payload: &[u8]) -> Option<FourCc> {
-    payload.get(1..5).map(|s| {
+/// Read the FourCC at `at` in an Enhanced-RTMP tag, if present.
+fn read_fourcc(payload: &[u8], at: usize) -> Option<FourCc> {
+    payload.get(at..at + 4).map(|s| {
         let mut f = [0u8; 4];
         f.copy_from_slice(s);
         f
@@ -415,6 +465,63 @@ mod tests {
                 assert_eq!(fourcc, Some(*b"Opus"));
             }
             other => panic!("expected EnhancedAudio, got {other:?}"),
+        }
+    }
+
+    /// The bytes OBS 30.2 to 33.0 writes for its second audio track (`flv_packet_audio_ex`).
+    fn vod(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut tag = vec![0x95, kind];
+        tag.extend_from_slice(b"mp4a\x01");
+        tag.extend_from_slice(body);
+        tag
+    }
+
+    #[test]
+    fn accepts_the_twitch_vod_track_and_no_other_enhanced_audio() {
+        let header = parse_audio_tag(&vod(0, &[0x11, 0x90])).unwrap();
+        assert_eq!(header.track, Track::VodAudio);
+        assert!(header.is_sequence_header());
+        let frame = parse_audio_tag(&vod(1, &[0x21, 0x10])).unwrap();
+        assert_eq!(frame.track, Track::VodAudio);
+        assert!(!frame.is_sequence_header());
+        assert_eq!(
+            parse_audio_tag(&[0xAF, 1, 0x21]).unwrap().track,
+            Track::Audio
+        );
+
+        // It is held to the stream's own format: this is 44.1 kHz.
+        assert!(matches!(
+            parse_audio_tag(&vod(0, &[0x12, 0x10])),
+            Err(ParseError::Rejected(
+                InputReject::UnsupportedAacConfiguration
+            ))
+        ));
+        let changed = |at: usize, byte: u8| {
+            let mut tag = vod(1, &[0x21, 0x10]);
+            tag[at] = byte;
+            tag
+        };
+        for (name, tag) in [
+            ("a third track", changed(6, 2)),
+            ("track 0 in enhanced form", changed(6, 0)),
+            ("several tracks in one message", changed(1, 0x11)),
+            ("another codec", changed(2, b'O')),
+            ("one enhanced track outside multitrack", changed(0, 0x91)),
+        ] {
+            assert!(
+                matches!(
+                    parse_audio_tag(&tag),
+                    Err(ParseError::Rejected(InputReject::EnhancedAudio { .. }))
+                ),
+                "{name} must be refused"
+            );
+        }
+        // Cut short anywhere before its audio, it is skipped like any other broken tag.
+        for len in 1..7 {
+            assert!(matches!(
+                parse_audio_tag(&vod(1, &[])[..len]),
+                Err(ParseError::Truncated { .. })
+            ));
         }
     }
 

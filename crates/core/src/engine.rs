@@ -26,7 +26,7 @@ pub enum PacketKind {
     Media,
     /// AVC sequence header (SPS/PPS).
     VideoSeqHeader,
-    /// AAC sequence header (`AudioSpecificConfig`).
+    /// AAC sequence header (`AudioSpecificConfig`) of the unit's audio track.
     AudioSeqHeader,
     /// `onMetaData` script data.
     Metadata,
@@ -120,6 +120,7 @@ struct EpochHeaders {
     start: Option<i64>,
     video: Option<Vec<u8>>,
     audio: Option<Vec<u8>>,
+    vod_audio: Option<Vec<u8>>,
     metadata: Option<Vec<u8>>,
 }
 
@@ -355,6 +356,9 @@ impl RelayEngine {
     pub fn ingest(&mut self, unit: Ingest) {
         match unit.kind {
             PacketKind::VideoSeqHeader => self.current_epoch().video = Some(unit.payload),
+            PacketKind::AudioSeqHeader if unit.track == Track::VodAudio => {
+                self.current_epoch().vod_audio = Some(unit.payload)
+            }
             PacketKind::AudioSeqHeader => self.current_epoch().audio = Some(unit.payload),
             PacketKind::Metadata => self.current_epoch().metadata = Some(unit.payload),
             PacketKind::Media => {
@@ -680,7 +684,10 @@ impl RelayEngine {
                         self.buffer.first_dts_from_cursor(Track::Audio)
                     }
                 };
-                self.rewriter.splice(vfirst, afirst);
+                // OBS stamps both audio tracks alike, so the VOD track simply starts at its
+                // first frame from the snapped cursor, under the same shared offset.
+                let vod_first = self.buffer.first_dts_from_cursor(Track::VodAudio);
+                self.rewriter.splice(vfirst, afirst, vod_first);
                 // Per-splice A/V snap residual (IDR − audio start), accumulated so lip-sync
                 // drift is observable. Nearest-but-not-after keeps this in
                 // `[0, one AAC frame)`.
@@ -689,10 +696,7 @@ impl RelayEngine {
                 }
                 // Headers ride the first emitted packet's output DTS (the snapped audio, at
                 // or before the IDR) so they never carry a later timestamp than the media.
-                let first_src = match (vfirst, afirst) {
-                    (Some(v), Some(a)) => Some(v.min(a)),
-                    (v, a) => v.or(a),
-                };
+                let first_src = [vfirst, afirst, vod_first].into_iter().flatten().min();
                 let hdr_out_dts = first_src.map(|d| d + self.rewriter.offset()).unwrap_or(0);
                 // The headers belong to the keyframe's epoch.
                 let epoch_src = vfirst.or(afirst).unwrap_or(self.buffer.head_dts());
@@ -803,9 +807,14 @@ impl RelayEngine {
             .rev()
             .find(|e| e.start.is_some() && e.start == epoch)
             .or_else(|| self.epochs.front());
-        let (video, audio, metadata) = match set {
-            Some(e) => (e.video.clone(), e.audio.clone(), e.metadata.clone()),
-            None => (None, None, None),
+        let (video, audio, vod_audio, metadata) = match set {
+            Some(e) => (
+                e.video.clone(),
+                e.audio.clone(),
+                e.vod_audio.clone(),
+                e.metadata.clone(),
+            ),
+            None => (None, None, None, None),
         };
         let mut any = false;
         if let Some(m) = metadata {
@@ -828,15 +837,17 @@ impl RelayEngine {
             });
             any = true;
         }
-        if let Some(a) = audio {
-            out.push(OutPacket {
-                track: Track::Audio,
-                kind: PacketKind::AudioSeqHeader,
-                dts: at_dts,
-                pts: at_dts,
-                payload: a,
-            });
-            any = true;
+        for (track, header) in [(Track::Audio, audio), (Track::VodAudio, vod_audio)] {
+            if let Some(a) = header {
+                out.push(OutPacket {
+                    track,
+                    kind: PacketKind::AudioSeqHeader,
+                    dts: at_dts,
+                    pts: at_dts,
+                    payload: a,
+                });
+                any = true;
+            }
         }
         if any {
             self.header_resends += 1;
@@ -1013,15 +1024,12 @@ mod tests {
 
     /// Assert per-track output DTS is strictly increasing across a whole output stream.
     fn assert_monotonic(out: &[OutPacket]) {
-        let mut last = [i64::MIN, i64::MIN];
+        let mut last = [i64::MIN; Track::COUNT];
         for p in out {
             if p.kind != PacketKind::Media {
                 continue;
             }
-            let i = match p.track {
-                Track::Video => 0,
-                Track::Audio => 1,
-            };
+            let i = p.track.index();
             assert!(
                 p.dts > last[i],
                 "out DTS must strictly increase per track ({:?}: {} !> {})",
@@ -2132,20 +2140,40 @@ mod tests {
         wall_base: i64,
         next_video: i64,
         next_audio: i64,
+        /// Send OBS's Twitch VOD Track too, after or before the stream's own audio frame.
+        vod: Option<VodOrder>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum VodOrder {
+        AfterAudio,
+        BeforeAudio,
     }
 
     impl LivePublisher {
         fn new(tag: u8, wall_base: i64) -> Self {
+            Self::with_vod(tag, wall_base, None)
+        }
+
+        fn with_vod(tag: u8, wall_base: i64, vod: Option<VodOrder>) -> Self {
             LivePublisher {
                 tag,
                 wall_base,
                 next_video: 0,
                 next_audio: 0,
+                vod,
             }
         }
 
         fn headers(&self) -> Vec<Ingest> {
             let mut h = headers();
+            if self.vod.is_some() {
+                h.push(Ingest {
+                    track: Track::VodAudio,
+                    payload: b"VOD".to_vec(),
+                    ..h[2].clone()
+                });
+            }
             for u in &mut h {
                 u.payload.push(self.tag);
             }
@@ -2172,9 +2200,18 @@ mod tests {
                     is_idr: track == Track::Video && (t / VFRAME_MS) % (GOP_MS / VFRAME_MS) == 0,
                     payload,
                 });
-                match track {
-                    Track::Video => self.next_video += VFRAME_MS,
-                    Track::Audio => self.next_audio += AFRAME_MS,
+                if track == Track::Video {
+                    self.next_video += VFRAME_MS;
+                    continue;
+                }
+                self.next_audio += AFRAME_MS;
+                if let Some(order) = self.vod {
+                    let vod = Ingest {
+                        track: Track::VodAudio,
+                        ..out[out.len() - 1].clone()
+                    };
+                    let at = out.len() - usize::from(order == VodOrder::BeforeAudio);
+                    out.insert(at, vod);
                 }
             }
             out
@@ -2186,6 +2223,115 @@ mod tests {
         let mut ms = [0u8; 8];
         ms.copy_from_slice(&p.payload[1..9]);
         (p.payload[0], i64::from_le_bytes(ms))
+    }
+
+    /// One broadcast through every way the output can jump: delay added, removed, added,
+    /// lowered, an OBS restart, and every destination reconnecting. Returns the output before
+    /// and after that reconnect, which starts a new output timeline.
+    fn eventful_broadcast(
+        vod: Option<VodOrder>,
+        vod_after_restart: Option<VodOrder>,
+    ) -> ([Vec<OutPacket>; 2], RelayEngine) {
+        let mut e = RelayEngine::new(&cfg(0, 60));
+        let mut obs = LivePublisher::with_vod(b'A', 0, vod);
+        for h in obs.headers() {
+            e.ingest(h);
+        }
+        let mut out = [Vec::new(), Vec::new()];
+        for now in (0..=140_000).step_by(20) {
+            match now {
+                20_000 => e.set_delay_ms(10_000),
+                40_000 => e.set_delay_ms(0),
+                50_000 => e.set_delay_ms(8_000),
+                60_000 => e.set_delay_ms(4_000),
+                70_000 => e.end_input(),
+                73_000 => {
+                    e.continue_input(3_000);
+                    obs = LivePublisher::with_vod(b'B', now, vod_after_restart);
+                    for h in obs.headers() {
+                        e.ingest(h);
+                    }
+                }
+                110_000 => e.on_reconnect(),
+                _ => {}
+            }
+            if !(70_000..73_000).contains(&now) {
+                for u in obs.until(now) {
+                    e.ingest(u);
+                }
+            }
+            out[usize::from(now >= 110_000)].extend(e.poll(now));
+        }
+        (out, e)
+    }
+
+    /// OBS's Twitch VOD Track must be delayed exactly like the stream it belongs to, and its
+    /// presence must not move a single video or audio frame of that stream.
+    #[test]
+    fn the_vod_track_follows_the_stream_audio_and_never_changes_the_stream() {
+        let (without, plain) = eventful_broadcast(None, None);
+        assert!(plain.stats().splices >= 5);
+        for order in [VodOrder::AfterAudio, VodOrder::BeforeAudio] {
+            let (with, e) = eventful_broadcast(Some(order), Some(order));
+            assert_eq!(e.stats().monotonic_corrections, 0);
+            assert_eq!(e.stats().splices, plain.stats().splices);
+            for (with, without) in with.iter().zip(&without) {
+                assert_monotonic(with);
+                let stream: Vec<_> = with.iter().filter(|p| p.track != Track::VodAudio).collect();
+                assert!(
+                    stream.iter().copied().eq(without),
+                    "the stream itself changed when the VOD track was added ({order:?})"
+                );
+                let frames = |track| {
+                    with.iter()
+                        .filter(|p| p.track == track && p.kind == PacketKind::Media)
+                        .map(|p| (origin(p), p.dts))
+                        .collect::<Vec<_>>()
+                };
+                let (audio, vod) = (frames(Track::Audio), frames(Track::VodAudio));
+                if order == VodOrder::AfterAudio {
+                    assert_eq!(vod, audio, "the VOD track left the stream's timeline");
+                } else {
+                    // Snapping lands on the stream's own frame, just past the VOD track's.
+                    assert!(vod.iter().all(|frame| audio.contains(frame)));
+                    assert!(vod.len() as u64 + e.stats().splices >= audio.len() as u64);
+                }
+                // Each resend carries both headers, from the same OBS publish as the video's.
+                let mut video_tag = None;
+                for p in with {
+                    match (p.kind, p.track) {
+                        (PacketKind::VideoSeqHeader, _) => video_tag = p.payload.last().copied(),
+                        (PacketKind::AudioSeqHeader, Track::VodAudio) => {
+                            assert!(p.payload.starts_with(b"VOD"));
+                            assert_eq!(p.payload.last().copied(), video_tag);
+                        }
+                        _ => {}
+                    }
+                }
+                let headers = |track| {
+                    with.iter()
+                        .filter(|p| p.kind == PacketKind::AudioSeqHeader && p.track == track)
+                        .count()
+                };
+                assert_eq!(headers(Track::VodAudio), headers(Track::Audio));
+            }
+        }
+    }
+
+    /// Turning the VOD track off and restarting OBS must not leave its old header behind.
+    #[test]
+    fn an_obs_restart_without_the_vod_track_ends_it() {
+        let (out, e) = eventful_broadcast(Some(VodOrder::AfterAudio), None);
+        assert_eq!(e.stats().monotonic_corrections, 0);
+        assert!(out[0].iter().any(|p| p.track == Track::VodAudio));
+        let restarted = out[0]
+            .iter()
+            .position(|p| p.kind == PacketKind::VideoSeqHeader && p.payload.ends_with(b"B"))
+            .unwrap();
+        assert!(out[0][restarted..]
+            .iter()
+            .chain(&out[1])
+            .all(|p| p.track != Track::VodAudio));
     }
 
     /// The user-reported defect: a stream started with 30 s selected went out live for its

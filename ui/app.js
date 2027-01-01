@@ -977,11 +977,13 @@
     text("obsAutoState", step === "checking" ? t("Checking…")
       : step === "busy" ? t("Setting up OBS…")
       : step === "current" ? t("OBS profile “{profile}” already sends to Mora", { profile })
+      : step === "vod" ? t("OBS already sends to Mora. Set up adds Twitch VOD Track to its output settings.")
       : step === "missing" ? t("Replaces the streaming service in OBS profile “{profile}”. The old one and its stream key stay in a backup file there.", { profile })
       : step === "open" ? t("Close OBS, then select Set up again.")
       : step === "done" ? t("Done. Open OBS and start streaming.")
+      : step === "vod_done" ? t("Done. In OBS, turn on Twitch VOD Track in Settings → Output.")
       : step === "error" ? error : "");
-    $("obsAutoRun").hidden = step === "current" || step === "done";
+    $("obsAutoRun").hidden = ["current", "done", "vod_done"].includes(step);
     $("obsAutoRun").disabled = step === "checking" || step === "busy" || !state.snap?.publish_token;
   }
   // Only the newest check answers, and never over a set-up in progress.
@@ -992,8 +994,8 @@
     renderObsAuto();
     let found;
     try {
-      const { current, profile } = await invoke("obs_stream_status");
-      found = { state: current ? "current" : "missing", profile };
+      const { current, profile, vod_track } = await invoke("obs_stream_status");
+      found = { state: !current ? "missing" : vod_track ? "current" : "vod", profile };
     } catch (error) { found = { state: "error", error: errorText(error) }; }
     if (check !== obsAutoCheck) return;
     obsAuto = found;
@@ -1001,12 +1003,13 @@
   }
   async function setUpObs() {
     obsAutoCheck++;
-    obsAuto = { state: "busy" };
+    const vodOnly = obsAuto.vodOnly || obsAuto.state === "vod";
+    obsAuto = { state: "busy", vodOnly };
     renderObsAuto();
     try {
       const result = await invoke("obs_stream_set_up");
-      obsAuto = { state: result === "obs_open" ? "open" : "done" };
-    } catch (error) { obsAuto = { state: "error", error: errorText(error) }; }
+      obsAuto = { state: result === "obs_open" ? "open" : vodOnly ? "vod_done" : "done", vodOnly };
+    } catch (error) { obsAuto = { state: "error", error: errorText(error), vodOnly }; }
     renderObsAuto();
     if ($("obsAutoRun").hidden) focusField($("sendDialog").querySelector("[data-close]"));
   }

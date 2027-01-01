@@ -5,6 +5,13 @@ All notable changes to Mora are recorded here. Format follows
 
 ## [Unreleased]
 
+## [4.1.0] - 2027-01-01
+
+### Added
+
+- OBS's Twitch VOD Track works through Mora: the second audio track is delayed with the stream and goes only to Twitch, so music can stay out of your VODs.
+- Set up OBS for me adds the Twitch VOD Track option to OBS's output settings, which OBS otherwise hides for custom servers.
+
 ## [4.0.0] - 2026-12-24
 
 ### What's new

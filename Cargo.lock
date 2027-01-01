@@ -3882,7 +3882,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "streamshift-app"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3912,11 +3912,11 @@ dependencies = [
 
 [[package]]
 name = "streamshift-core"
-version = "4.0.0"
+version = "4.1.0"
 
 [[package]]
 name = "streamshift-relay"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "anyhow",
  "bytes",

@@ -195,10 +195,7 @@ impl Default for Snapshot {
 /// wrap boundary at slightly different moments - a single shared cursor would mis-unwrap
 /// the track that has not wrapped yet. Reset at the start of every publish session.
 #[derive(Default)]
-struct TsUnwrap {
-    video: TrackUnwrap,
-    audio: TrackUnwrap,
-}
+struct TsUnwrap([TrackUnwrap; Track::COUNT]);
 
 #[derive(Default, Clone, Copy)]
 struct TrackUnwrap {
@@ -218,10 +215,7 @@ impl TsUnwrap {
     /// backward jump, and adds one `2^32` epoch. Smaller backward jitter is left to the
     /// per-track monotonic clamp downstream (`timestamp.rs`).
     fn unwrap(&mut self, track: Track, raw: u32) -> i64 {
-        let t = match track {
-            Track::Video => &mut self.video,
-            Track::Audio => &mut self.audio,
-        };
+        let t = &mut self.0[track.index()];
         if let Some(prev) = t.prev {
             if prev > raw && prev - raw > (1u32 << 31) {
                 t.epoch += 1i64 << 32;
@@ -236,10 +230,7 @@ impl TsUnwrap {
     /// back. Diagnostic only; the timestamp itself is used unchanged. A pause in the input is
     /// not a jump, because its timestamps do not run ahead of the clock.
     fn jump(&mut self, track: Track, dts: i64, now: Instant) -> Option<TimestampJump> {
-        let t = match track {
-            Track::Video => &mut self.video,
-            Track::Audio => &mut self.audio,
-        };
+        let t = &mut self.0[track.index()];
         let (last_dts, last_at) = t.last_media.replace((dts, now))?;
         let moved_ms = dts - last_dts;
         let elapsed_ms = now.saturating_duration_since(last_at).as_millis() as i64;
@@ -1830,7 +1821,7 @@ async fn handle_ingest_event(
             if shared.state.lock().await.publisher != Some(conn) {
                 bail!("media from a connection that does not own the publish");
             }
-            ingest_media(shared, Track::Video, data, timestamp).await?;
+            ingest_media(shared, MediaMessage::Video, data, timestamp).await?;
             Ok(Vec::new())
         }
         ServerSessionEvent::AudioDataReceived {
@@ -1840,7 +1831,7 @@ async fn handle_ingest_event(
             if shared.state.lock().await.publisher != Some(conn) {
                 bail!("media from a connection that does not own the publish");
             }
-            ingest_media(shared, Track::Audio, data, timestamp).await?;
+            ingest_media(shared, MediaMessage::Audio, data, timestamp).await?;
             Ok(Vec::new())
         }
         ServerSessionEvent::StreamMetadataChanged { metadata, .. } => {
@@ -1870,50 +1861,57 @@ async fn handle_ingest_event(
     }
 }
 
+/// Which RTMP message a media unit arrived in. An audio message holds the stream's own audio
+/// or the Twitch VOD Track; the tag says which.
+#[derive(Debug, Clone, Copy)]
+enum MediaMessage {
+    Video,
+    Audio,
+}
+
 /// Parse, apply the input guard, classify, and feed one media unit into the engine.
 async fn ingest_media(
     shared: &Arc<Shared>,
-    track: Track,
+    message: MediaMessage,
     data: Bytes,
     timestamp: RtmpTimestamp,
 ) -> Result<()> {
+    let parsed = match message {
+        MediaMessage::Video => flv::parse_video_tag(&data).map(|v| Ingest {
+            track: Track::Video,
+            kind: if v.is_sequence_header() {
+                PacketKind::VideoSeqHeader
+            } else {
+                PacketKind::Media
+            },
+            dts: 0,
+            cts: v.composition_time,
+            is_idr: v.is_idr(),
+            payload: data.to_vec(),
+        }),
+        MediaMessage::Audio => flv::parse_audio_tag(&data).map(|a| Ingest {
+            track: a.track,
+            kind: if a.is_sequence_header() {
+                PacketKind::AudioSeqHeader
+            } else {
+                PacketKind::Media
+            },
+            dts: 0,
+            cts: 0,
+            is_idr: false,
+            payload: data.to_vec(),
+        }),
+    };
+    let mut unit = match parsed {
+        Ok(unit) => unit,
+        Err(ParseError::Rejected(r)) => bail!("{}", r.operator_message()),
+        Err(_) => return Ok(()),
+    };
+    let track = unit.track;
     // Reconstruct a monotonic i64 DTS from RTMP's wrapping 32-bit chunk timestamp before the
     // packet reaches the ring, which requires an already-unwrapped timeline (`buffer.rs`).
     let dts = shared.ts_unwrap.lock().await.unwrap(track, timestamp.value);
-    let unit = match track {
-        Track::Video => match flv::parse_video_tag(&data) {
-            Ok(v) => Ingest {
-                track,
-                kind: if v.is_sequence_header() {
-                    PacketKind::VideoSeqHeader
-                } else {
-                    PacketKind::Media
-                },
-                dts,
-                cts: v.composition_time,
-                is_idr: v.is_idr(),
-                payload: data.to_vec(),
-            },
-            Err(ParseError::Rejected(r)) => bail!("{}", r.operator_message()),
-            Err(_) => return Ok(()),
-        },
-        Track::Audio => match flv::parse_audio_tag(&data) {
-            Ok(a) => Ingest {
-                track,
-                kind: if a.is_sequence_header() {
-                    PacketKind::AudioSeqHeader
-                } else {
-                    PacketKind::Media
-                },
-                dts,
-                cts: 0,
-                is_idr: false,
-                payload: data.to_vec(),
-            },
-            Err(ParseError::Rejected(r)) => bail!("{}", r.operator_message()),
-            Err(_) => return Ok(()),
-        },
-    };
+    unit.dts = dts;
     let is_media = unit.kind == PacketKind::Media;
     if is_media {
         let jump = shared
@@ -3007,6 +3005,7 @@ mod tests {
         mut client: ClientSession,
         marker: u8,
         vertical: bool,
+        vod: bool,
     ) {
         let mut metadata = StreamMetadata::new();
         metadata.video_width = Some(if vertical { 1080 } else { 1920 });
@@ -3056,6 +3055,19 @@ mod tests {
             bytes.extend(seq.to_le_bytes());
             bytes.push(marker);
             units.push((seq * 1024 / 48, Track::Audio, bytes));
+            if vod {
+                let mut bytes = b"\x95\x01mp4a\x01".to_vec();
+                bytes.extend(seq.to_le_bytes());
+                bytes.push(marker);
+                units.push((seq * 1024 / 48, Track::VodAudio, bytes));
+            }
+        }
+        if vod {
+            let header = Bytes::from_static(b"\x95\x00mp4a\x01\x11\x90");
+            let sent = client
+                .publish_audio_data(header, RtmpTimestamp::new(0), false)
+                .unwrap();
+            write_client_results(&mut stream, vec![sent]).await.unwrap();
         }
         units.sort_by_key(|u| u.0);
         let start = tokio::time::Instant::now();
@@ -3066,7 +3078,7 @@ mod tests {
                 Track::Video => client
                     .publish_video_data(Bytes::from(bytes), stamp, false)
                     .unwrap(),
-                Track::Audio => client
+                Track::Audio | Track::VodAudio => client
                     .publish_audio_data(Bytes::from(bytes), stamp, false)
                     .unwrap(),
             };
@@ -3074,6 +3086,75 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    /// OBS's Twitch VOD Track over real sockets, through delay changes: Twitch receives it on
+    /// the stream audio's own timeline, an output added mid-stream gets its header first, and
+    /// every other platform receives the stream without it.
+    #[tokio::test]
+    async fn only_twitch_receives_the_vod_track_through_delay_changes() {
+        tokio::time::timeout(Duration::from_secs(25), async {
+            let mut sinks = Vec::new();
+            let mut targets = Vec::new();
+            for name in ["twitch", "other", "late twitch"] {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut target = test_target(name, listener.local_addr().unwrap());
+                target.vod_track = name != "other";
+                targets.push(target);
+                sinks.push(spawn_capturing_sink(listener, false, true));
+            }
+            let relay = dual_relay(targets[..2].to_vec()).await;
+            let (obs, client) = mini_obs_publish(relay.ingest_addr(), "landscape-fixture").await;
+            let controls = async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                relay.set_delay_secs(3).await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                relay.set_targets(targets.clone()).await.unwrap();
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                relay.set_delay_secs(0).await;
+            };
+            tokio::join!(
+                publish_oriented_fixture(obs, client, b'L', false, true),
+                controls
+            );
+            assert_eq!(relay.session_losses().await.dropped, 0);
+            relay.shutdown().await;
+
+            for (sink, name) in sinks.iter().zip(["twitch", "other", "late twitch"]) {
+                let packets = sink.packets.lock().unwrap();
+                let mut last = 0;
+                let (mut audio, mut vod, mut vod_headers) = (Vec::new(), Vec::new(), 0);
+                for (_, track, dts, bytes) in packets.iter().filter(|p| p.1 == Track::Audio) {
+                    assert_eq!(*track, Track::Audio);
+                    assert!(*dts >= last, "{name}: audio stepped back {last} -> {dts}");
+                    last = *dts;
+                    if bytes[0] == 0x95 {
+                        if bytes[1] == 0 {
+                            vod_headers += 1;
+                        } else {
+                            assert!(
+                                vod_headers > 0,
+                                "{name}: a VOD frame came before its header"
+                            );
+                            vod.push((bytes[7..].to_vec(), *dts));
+                        }
+                    } else if bytes[1] == 1 {
+                        audio.push((bytes[2..].to_vec(), *dts));
+                    }
+                }
+                assert!(audio.len() > 100, "{name}: {} audio frames", audio.len());
+                if name == "other" {
+                    assert_eq!((vod.len(), vod_headers), (0, 0), "{name} got the VOD track");
+                } else {
+                    // The end of the stream can fall between the last pair.
+                    let pairs = audio.len().min(vod.len());
+                    assert!(audio.len() - pairs <= 1 && vod.len() - pairs <= 1);
+                    assert_eq!(vod[..pairs], audio[..pairs], "{name}");
+                }
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -3098,8 +3179,8 @@ mod tests {
                 relay.set_delay_secs(0).await;
             };
             tokio::join!(
-                publish_oriented_fixture(main, mc, b'L', false),
-                publish_oriented_fixture(vert, vc, b'V', true),
+                publish_oriented_fixture(main, mc, b'L', false, false),
+                publish_oriented_fixture(vert, vc, b'V', true, false),
                 controls
             );
             relay.shutdown().await;
@@ -5510,6 +5591,7 @@ mod tests {
             name: name.to_string(),
             url: format!("rtmp://{}:{}/app/live_key", addr.ip(), addr.port()),
             enabled: true,
+            vod_track: false,
         }
     }
 
@@ -5669,7 +5751,10 @@ mod tests {
         let gop_ms = shared.engine.lock().await.stats().observed_gop_ms;
         let (video_input, audio_input) = {
             let unwrap = shared.ts_unwrap.lock().await;
-            (unwrap.video.prev, unwrap.audio.prev)
+            (
+                unwrap.0[Track::Video.index()].prev,
+                unwrap.0[Track::Audio.index()].prev,
+            )
         };
         let packets = sink.packets.lock().unwrap().clone();
         ingest.shutdown().await;
@@ -6277,6 +6362,7 @@ mod tests {
             name: "Twitch".into(),
             url: format!("rtmp://ingest.example.com/app/{KEY}"),
             enabled: false,
+            vod_track: false,
         };
         assert!(
             !format!("{spec:?}").contains(KEY),
@@ -6322,6 +6408,7 @@ mod tests {
             name: "Twitch".into(),
             url: "rtmp://a.example.com/app/k".into(),
             enabled: false,
+            vod_track: false,
         };
         pool.set_targets(vec![good.clone()]).await.unwrap();
 
@@ -6334,6 +6421,7 @@ mod tests {
                     name: "TikTok".into(),
                     url: "https://not-rtmp".into(),
                     enabled: false,
+                    vod_track: false,
                 },
             ])
             .await
@@ -6350,6 +6438,7 @@ mod tests {
                 name: format!("dest {i}"),
                 url: format!("rtmp://a.example.com/app/k{i}"),
                 enabled: false,
+                vod_track: false,
             })
             .collect();
         assert!(

@@ -661,6 +661,7 @@ mod tests {
                 name: "Lab vertical receiver".into(),
                 url: receiver,
                 enabled: true,
+                vod_track: false,
             }],
             core: streamshift_core::config::Config::default(),
         })

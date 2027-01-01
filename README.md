@@ -117,7 +117,7 @@ shows chat from the platforms you choose. Add either one to any OBS scene as a b
 
 <img src="images/chat-on-stream.png" alt="On-stream chat and the delay badge showing a 30 second delay" width="49%">
 
-### Health, shortcuts and alerts
+### Health, shortcuts and more
 
 - **Health:** one page shows every output, input and chat, and tells you what to do when one
   isn't working. **Last stream** has a timeline of drops and delay changes, and your average and
@@ -126,6 +126,8 @@ shows chat from the platforms you choose. Add either one to any OBS scene as a b
   skipping ahead. They work with a Stream Deck too. None are set on a new install: choose your
   own in **Settings → Shortcuts**.
 - **Alerts:** sounds and Windows notifications when an output drops or OBS stops sending.
+- **Twitch VOD Track:** OBS's separate audio track for your VODs, used to leave music out, goes through Mora
+  to Twitch only, delayed with your stream. The setup guide has the steps.
 - **Out of the way:** Mora can start with Windows and keep running in the system tray.
 - **Your data:** back up and restore your settings, or delete everything Mora saved on your PC.
 
@@ -215,7 +217,7 @@ cargo tauri build
 The app is `target\release\mora.exe`, and its installer is in `target\release\bundle\nsis`.
 Run the tests with `cargo test --workspace`.
 
-- The code here is the latest release, 4.0.0. [CHANGELOG.md](CHANGELOG.md) lists what changed in
+- The code here is the latest release, 4.1.0. [CHANGELOG.md](CHANGELOG.md) lists what changed in
   each release.
 - Your build uses the same settings and saved keys as an installed Mora. If you install it, it
   updates itself to the official releases.

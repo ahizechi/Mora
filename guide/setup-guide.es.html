@@ -234,7 +234,15 @@ dl.fixes > dd { margin: 2px 0 0; padding-bottom: 14px; border-bottom: 1px solid 
   <dt>Frecuencia de muestreo</dt><dd>48 kHz</dd>
   <dt>Canales</dt><dd>Estéreo</dd>
 </dl>
-<p>Si OBS muestra <b>Enhanced Broadcasting</b> o <b>Video multipista</b>, desactívalo. Mora necesita una sola pista de vídeo y una de audio.</p>
+<p>Si OBS muestra <b>Enhanced Broadcasting</b> o <b>Video multipista</b>, desactívalo. Mora necesita una sola pista de vídeo y una de audio, además de la Pista VOD de Twitch si la usas.</p>
+
+<h4>Deja la música fuera de tus VOD de Twitch</h4>
+<p>OBS 30.2 o posterior puede enviar a Twitch una segunda pista de audio para el VOD. Mora la retrasa junto con la emisión y la envía solo a Twitch.</p>
+<ol class="do">
+  <li>Cierra OBS. En Mora, abre <b>Configurar</b>, haz clic en <b>Configurar</b> junto a <b>Conecta OBS a Mora</b> y luego en <b>Configurar</b> junto a <b>Configurar OBS por mí</b>.</li>
+  <li>En OBS, abre <b>Ajustes → Salida → Emisión</b>, marca <b>Pista VOD de Twitch</b> y elige la pista <b>2</b>. La emisión usa la pista 1.</li>
+  <li>Abre <b>Editar → Propiedades de audio avanzadas</b>. Marca la pista <b>1</b> en todo lo que se oye en directo y la pista <b>2</b> en todo menos la música.</li>
+</ol>
 
 <h4>Si no se conecta</h4>
 <dl class="fixes">

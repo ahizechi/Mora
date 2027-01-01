@@ -185,40 +185,93 @@ pub(super) fn ini_path(root: &Path) -> PathBuf {
     }
 }
 
+/// Every line holding `key` in `[section]`, and the line where that section ends when another
+/// follows it.
+fn ini_place(lines: &[&str], section: &str, key: &str) -> (Vec<usize>, Option<usize>) {
+    let mut inside = false;
+    let mut section_end = None;
+    let mut key_at = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim().trim_start_matches('\u{feff}');
+        if let Some(name) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            if inside && section_end.is_none() {
+                section_end = Some(index);
+            }
+            inside = name.eq_ignore_ascii_case(section);
+            if inside {
+                section_end = None;
+            }
+        } else if inside
+            && line
+                .split_once('=')
+                .is_some_and(|(found, _)| found.trim().eq_ignore_ascii_case(key))
+        {
+            key_at.push(index);
+        }
+    }
+    (key_at, section_end)
+}
+
+/// `input` with `key` set in `[section]` wherever it is repeated, every other line and the line
+/// endings kept.
+pub(super) fn ini_with(input: &str, section: &str, key: &str, value: &str) -> String {
+    let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
+    let entry = format!("{key}={}", ini_escape(value));
+    let mut lines: Vec<&str> = input.split('\n').collect();
+    let (key_at, section_end) = ini_place(&lines, section, key);
+    let heading = format!("[{section}]");
+    if !key_at.is_empty() {
+        let with_cr = format!("{entry}\r");
+        for index in key_at {
+            lines[index] = if lines[index].ends_with('\r') {
+                &with_cr
+            } else {
+                &entry
+            };
+        }
+        return lines.join("\n");
+    }
+    if let Some(index) = section_end {
+        let line = format!("{entry}{}", newline.trim_end_matches('\n'));
+        lines.insert(index, &line);
+        return lines.join("\n");
+    }
+    let separator = if input.is_empty() || input.ends_with('\n') {
+        ""
+    } else {
+        newline
+    };
+    let has_section = lines.iter().any(|line| {
+        line.trim()
+            .trim_start_matches('\u{feff}')
+            .eq_ignore_ascii_case(&heading)
+    });
+    if has_section {
+        format!("{input}{separator}{entry}{newline}")
+    } else {
+        format!("{input}{separator}{heading}{newline}{entry}{newline}")
+    }
+}
+
 /// The edited INI text (None when the dock is already current) and whether any entry of
 /// Mora's was found.
 fn update_text(input: &str, url: &str, entry: Entry) -> Result<(Option<String>, bool), String> {
-    let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = input.split('\n').map(str::to_owned).collect();
-    let mut section = false;
-    let mut section_end = None;
-    let mut key_at = None;
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.trim().trim_start_matches('\u{feff}');
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            if section && section_end.is_none() {
-                section_end = Some(index);
-            }
-            section = trimmed.eq_ignore_ascii_case("[BasicWindow]");
-            if section {
-                section_end = None;
-            }
-        } else if section
-            && line
+    let lines: Vec<&str> = input.split('\n').collect();
+    let mut docks: Vec<Value> = match ini_place(&lines, "BasicWindow", "ExtraBrowserDocks")
+        .0
+        .last()
+    {
+        Some(&index) => {
+            let (_, raw) = lines[index]
                 .split_once('=')
-                .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("ExtraBrowserDocks"))
-        {
-            key_at = Some(index);
+                .ok_or("OBS dock list is unreadable.")?;
+            serde_json::from_str(&ini_unescape(raw.trim()))
+                .map_err(|_| "OBS dock list is unreadable.")?
         }
-    }
-    let mut docks: Vec<Value> = if let Some(index) = key_at {
-        let (_, raw) = lines[index]
-            .split_once('=')
-            .ok_or("OBS dock list is unreadable.")?;
-        serde_json::from_str(&ini_unescape(raw.trim()))
-            .map_err(|_| "OBS dock list is unreadable.")?
-    } else {
-        Vec::new()
+        None => Vec::new(),
     };
     // Ours is the entry's stable UUID in any spelling, or any entry pointing at its waiting
     // page (a hand-added dock or an older token). Keep one; OBS keys dock layout by title, so
@@ -256,39 +309,8 @@ fn update_text(input: &str, url: &str, entry: Entry) -> Result<(Option<String>, 
     if !changed {
         return Ok((None, found));
     }
-    let value =
-        ini_escape(&serde_json::to_string(&docks).map_err(|_| "OBS dock list is unreadable.")?);
-    let text = if let Some(index) = key_at {
-        let has_cr = lines[index].ends_with('\r');
-        lines[index] = format!(
-            "ExtraBrowserDocks={value}{}",
-            if has_cr { "\r" } else { "" }
-        );
-        lines.join("\n")
-    } else if let Some(index) = section_end {
-        lines.insert(
-            index,
-            format!(
-                "ExtraBrowserDocks={value}{}",
-                if newline == "\r\n" { "\r" } else { "" }
-            ),
-        );
-        lines.join("\n")
-    } else if input.lines().any(|line| {
-        line.trim()
-            .trim_start_matches('\u{feff}')
-            .eq_ignore_ascii_case("[BasicWindow]")
-    }) {
-        let separator = if input.ends_with('\n') { "" } else { newline };
-        format!("{input}{separator}ExtraBrowserDocks={value}{newline}")
-    } else {
-        let prefix = if input.is_empty() || input.ends_with('\n') {
-            ""
-        } else {
-            newline
-        };
-        format!("{input}{prefix}[BasicWindow]{newline}ExtraBrowserDocks={value}{newline}")
-    };
+    let value = serde_json::to_string(&docks).map_err(|_| "OBS dock list is unreadable.")?;
+    let text = ini_with(input, "BasicWindow", "ExtraBrowserDocks", &value);
     Ok((Some(text), found))
 }
 

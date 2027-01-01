@@ -22,6 +22,22 @@ use std::collections::VecDeque;
 pub enum Track {
     Video,
     Audio,
+    /// OBS's Twitch VOD Track: a second AAC track that only Twitch is sent.
+    VodAudio,
+}
+
+impl Track {
+    /// How many tracks a stream can hold, for state kept per track.
+    pub const COUNT: usize = 3;
+
+    /// This track's slot in per-track state.
+    pub const fn index(self) -> usize {
+        match self {
+            Track::Video => 0,
+            Track::Audio => 1,
+            Track::VodAudio => 2,
+        }
+    }
 }
 
 /// Fixed per-record overhead (struct + allocator/padding + FLV/chunk framing) added
@@ -205,9 +221,18 @@ impl RingBuffer {
     }
 
     /// True when media is buffered *behind* the packet at the cursor - output that is late
-    /// has something waiting, rather than live input that itself arrived late.
+    /// has something waiting, rather than live input that itself arrived late. The VOD track
+    /// arrives in step with the stream's audio, so the other frame of that pair is not one.
     pub fn has_backlog(&self) -> bool {
-        self.read_seq + 1 < self.next_seq
+        let Some(at) = self.index_of(self.read_seq) else {
+            return false;
+        };
+        let cursor = &self.packets[at];
+        self.packets.iter().skip(at + 1).any(|p| {
+            let twin =
+                cursor.track == Track::VodAudio && p.track == Track::Audio && p.dts == cursor.dts;
+            p.track != Track::VodAudio && !twin
+        })
     }
 
     /// True when the reader has caught the writer (nothing buffered ahead).
@@ -480,6 +505,22 @@ mod tests {
         assert_eq!(rb.buffered_bytes(), (100 + 64) + (20 + 64));
         rb.advance_read();
         assert!(!rb.has_backlog());
+
+        // The VOD track's frame beside the stream's own, in either order, is not media waiting.
+        let vod = |dts| Packet {
+            track: Track::VodAudio,
+            ..apkt(dts, 20)
+        };
+        rb.push(vod(0));
+        assert!(!rb.has_backlog());
+        rb.advance_read();
+        rb.advance_read();
+        rb.push(vod(21));
+        rb.push(apkt(21, 20));
+        assert!(!rb.has_backlog());
+        rb.push(vod(42));
+        rb.push(apkt(42, 20));
+        assert!(rb.has_backlog());
     }
 
     #[test]

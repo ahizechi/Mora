@@ -234,7 +234,15 @@ dl.fixes > dd { margin: 2px 0 0; padding-bottom: 14px; border-bottom: 1px solid 
   <dt>Sample Rate</dt><dd>48 kHz</dd>
   <dt>Channels</dt><dd>Stereo</dd>
 </dl>
-<p>If OBS shows <b>Enhanced Broadcasting</b> or a multitrack option, turn it off. Mora needs one video and one audio track.</p>
+<p>If OBS shows <b>Enhanced Broadcasting</b> or a multitrack option, turn it off. Mora needs one video and one audio track, plus Twitch VOD Track if you use it.</p>
+
+<h4>Keep music out of your Twitch VODs</h4>
+<p>OBS 30.2 or newer can send Twitch a second audio track for the VOD. Mora delays it with the stream and sends it only to Twitch.</p>
+<ol class="do">
+  <li>Close OBS. In Mora, open <b>Setup</b>, click <b>Set up</b> beside <b>Send OBS to Mora</b>, then <b>Set up</b> beside <b>Set up OBS for me</b>.</li>
+  <li>In OBS, open <b>Settings → Output → Streaming</b>, tick <b>Twitch VOD Track</b> and choose track <b>2</b>. The stream itself uses track 1.</li>
+  <li>Open <b>Edit → Advanced Audio Properties</b>. Tick track <b>1</b> for everything viewers hear live, and track <b>2</b> for everything except the music.</li>
+</ol>
 
 <h4>If it doesn't connect</h4>
 <dl class="fixes">

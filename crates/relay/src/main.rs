@@ -178,7 +178,12 @@ async fn main() -> Result<()> {
             use streamshift_relay::rtmp::{self, RelayConfig};
 
             let mut targets = Vec::with_capacity(1 + also.len());
-            for url in std::iter::once(twitch_url).chain(also) {
+            let twitch = std::iter::once((twitch_url, true));
+            let also = also.into_iter().map(|url| {
+                let vod_track = streamshift_relay::egress::takes_vod_track(&url);
+                (url, vod_track)
+            });
+            for (url, vod_track) in twitch.chain(also) {
                 let parsed = rtmp::parse_rtmp_url(&url)?;
                 let name = suggest_name(&parsed.host);
                 // Never log the key: report only the host and a redacted URL.
@@ -194,6 +199,7 @@ async fn main() -> Result<()> {
                     name,
                     url,
                     enabled: true,
+                    vod_track,
                 });
             }
 

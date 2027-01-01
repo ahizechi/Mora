@@ -55,6 +55,9 @@ pub const MAX_TARGETS: usize = 8;
 /// Headroom beyond the 3 s deliberate-cut ceiling lets a 5 s in-flight send
 /// finish before queue overflow; a wedged destination remains bounded.
 const QUEUE_CAP: usize = 768;
+/// Room for a Twitch destination's VOD track on top (~47 packets/s). `fan_out` still holds the
+/// stream's own packets to [`QUEUE_CAP`], so a stream without that track behaves the same.
+const QUEUE_CAP_WITH_VOD_TRACK: usize = QUEUE_CAP * 3 / 2;
 /// Includes the in-flight send and conservatively charges keyframe header references.
 /// At the supported rate this leaves over 20 s of payload room; the packet/time limits
 /// normally recover a stalled destination first. Large frames cannot bypass the bound.
@@ -244,6 +247,12 @@ pub fn service_for_host(host: &str) -> &'static str {
     }
 }
 
+/// Whether the destination at `url` is sent OBS's Twitch VOD Track (see
+/// [`TargetSpec::vod_track`]).
+pub fn takes_vod_track(url: &str) -> bool {
+    parse_rtmp_url(url).is_ok_and(|target| service_for_host(&target.host) == "twitch")
+}
+
 /// A friendly label for a destination, guessed from its ingest host - "TikTok" reads
 /// better in a status row (and in a log line) than `push-rtmp-*.tiktokcdn.com`. Falls back
 /// to the host itself for services we don't recognise. Never derived from the stream key.
@@ -290,6 +299,9 @@ pub struct TargetSpec {
     pub name: String,
     pub url: String,
     pub enabled: bool,
+    /// Send OBS's Twitch VOD Track too. Only Twitch reads it: YouTube reports an error for a
+    /// second audio track, and no other service documents one.
+    pub vod_track: bool,
 }
 
 impl std::fmt::Debug for TargetSpec {
@@ -364,7 +376,7 @@ impl WireUnit {
         let payload = Bytes::from(packet.payload);
         match packet.kind {
             PacketKind::VideoSeqHeader => cache.put(Track::Video, payload.clone()),
-            PacketKind::AudioSeqHeader => cache.put(Track::Audio, payload.clone()),
+            PacketKind::AudioSeqHeader => cache.put(packet.track, payload.clone()),
             _ => {}
         }
         let is_key = packet.kind == PacketKind::Media
@@ -389,7 +401,11 @@ const NO_GAP: i64 = i64::MIN;
 /// pump (hot path) and by the UI snapshot.
 #[derive(Debug)]
 struct TargetStatus {
+    /// This destination is sent the VOD track ([`TargetSpec::vod_track`]).
+    vod_track: bool,
     pending: AtomicU64,
+    /// How many of `pending` are the VOD track's.
+    pending_vod: AtomicU64,
     pending_bytes: AtomicU64,
     newest_queued_dts: AtomicI64,
     activity: Option<Arc<tokio::sync::Notify>>,
@@ -432,7 +448,9 @@ impl Drop for WriteMark<'_> {
 impl Default for TargetStatus {
     fn default() -> Self {
         Self {
+            vod_track: false,
             pending: AtomicU64::new(0),
+            pending_vod: AtomicU64::new(0),
             pending_bytes: AtomicU64::new(0),
             newest_queued_dts: AtomicI64::new(NO_GAP),
             activity: None,
@@ -462,6 +480,10 @@ impl QueuedUnit {
             + unit.headers.as_ref().map_or(0, |headers| {
                 headers.video.as_ref().map_or(0, |data| data.len() as u64)
                     + headers.audio.as_ref().map_or(0, |data| data.len() as u64)
+                    + headers
+                        .vod_audio
+                        .as_ref()
+                        .map_or(0, |data| data.len() as u64)
                     + headers.metadata.as_ref().map_or(0, |metadata| {
                         std::mem::size_of::<rml_rtmp::sessions::StreamMetadata>() as u64
                             + metadata
@@ -487,6 +509,9 @@ impl QueuedUnit {
             }
         }
         status.pending.fetch_add(1, Ordering::Relaxed);
+        if unit.track == Track::VodAudio {
+            status.pending_vod.fetch_add(1, Ordering::Relaxed);
+        }
         status
             .newest_queued_dts
             .fetch_max(unit.dts, Ordering::Relaxed);
@@ -510,6 +535,9 @@ impl Drop for QueuedUnit {
             .pending_bytes
             .fetch_sub(self.charged_bytes, Ordering::Relaxed);
         self.status.pending.fetch_sub(1, Ordering::Relaxed);
+        if self.unit.track == Track::VodAudio {
+            self.status.pending_vod.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -646,6 +674,7 @@ struct HeaderState {
 struct HeaderPair {
     video: Option<Bytes>,
     audio: Option<Bytes>,
+    vod_audio: Option<Bytes>,
     metadata: Option<Arc<rml_rtmp::sessions::StreamMetadata>>,
 }
 
@@ -660,9 +689,12 @@ impl HeaderCache {
                     slot.headers.metadata = None;
                 }
                 slot.metadata_pending = false;
+                // The VOD track is optional: a publish without it must not inherit its header.
+                slot.headers.vod_audio = None;
                 slot.headers.video = Some(payload);
             }
             Track::Audio => slot.headers.audio = Some(payload),
+            Track::VodAudio => slot.headers.vod_audio = Some(payload),
         }
     }
     fn get(&self) -> Arc<HeaderPair> {
@@ -770,6 +802,7 @@ impl EgressPool {
             name: "shutdown fixture".into(),
             url: "rtmp://127.0.0.1:9/app/fixture".into(),
             enabled: false,
+            vod_track: false,
         }])
         .await
         .unwrap();
@@ -936,6 +969,7 @@ impl EgressPool {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let host = egress.host.clone();
         let status = Arc::new(TargetStatus {
+            vod_track: spec.vod_track,
             activity: Some(self.shared.activity.clone()),
             ..TargetStatus::default()
         });
@@ -950,7 +984,11 @@ impl EgressPool {
                 task: None,
             };
         }
-        let (tx, rx) = mpsc::channel(QUEUE_CAP);
+        let (tx, rx) = mpsc::channel(if spec.vod_track {
+            QUEUE_CAP_WITH_VOD_TRACK
+        } else {
+            QUEUE_CAP
+        });
         let task = tokio::spawn(run_target_loop(
             self.shared.clone(),
             egress.clone(),
@@ -996,9 +1034,16 @@ impl EgressPool {
             if !t.status.is_live() {
                 continue;
             }
+            if unit.track == Track::VodAudio && !t.status.vod_track {
+                continue;
+            }
             let Some(tx) = t.tx.as_ref() else { continue };
-            if QueuedUnit::new(unit.clone(), &t.status)
-                .is_none_or(|queued| tx.try_send(queued).is_err())
+            let vod = t.status.pending_vod.load(Ordering::Relaxed) as usize;
+            let full = unit.track != Track::VodAudio
+                && tx.max_capacity() - tx.capacity() >= QUEUE_CAP + vod;
+            if full
+                || QueuedUnit::new(unit.clone(), &t.status)
+                    .is_none_or(|queued| tx.try_send(queued).is_err())
             {
                 // Byte/packet budget full, or closed (writer died; the supervisor will
                 // respawn it). Either way this destination now has a hole at `unit.dts`.
@@ -1676,8 +1721,8 @@ struct WireTimeline {
     based: bool,
     /// Source DTS that maps to wire-time 0. Set once, on the first keyframe of the publish.
     base: i64,
-    /// Last wire DTS emitted per track `[video, audio]`; `-1` before the first frame.
-    last_out: [i64; 2],
+    /// Last wire DTS emitted per track ([`Track::index`]); `-1` before the first frame.
+    last_out: [i64; Track::COUNT],
     /// While re-priming after a pump drop, the source DTS of the last dropped packet: the
     /// timeline stays un-armed and skips every unit whose DTS is below this, so it re-arms
     /// only on a keyframe at/after the hole rather than on a stale backlog keyframe whose
@@ -1693,7 +1738,7 @@ impl WireTimeline {
             armed: false,
             based: false,
             base: 0,
-            last_out: [-1, -1],
+            last_out: [-1; Track::COUNT],
             resume_after: NO_GAP,
         }
     }
@@ -1754,15 +1799,9 @@ impl WireTimeline {
             .release(self.clock.elapsed().as_millis() as i64, out_dts);
     }
 
-    fn audio_header_sent(&mut self, out_dts: i64) {
-        self.last_out[1] = self.last_out[1].max(out_dts);
-    }
-
-    fn track_idx(track: Track) -> usize {
-        match track {
-            Track::Video => 0,
-            Track::Audio => 1,
-        }
+    fn audio_header_sent(&mut self, track: Track, out_dts: i64) {
+        let last = &mut self.last_out[track.index()];
+        *last = (*last).max(out_dts);
     }
 
     /// Map one unit's source DTS to its wire DTS, or `None` if it must be skipped (a
@@ -1789,11 +1828,19 @@ impl WireTimeline {
             // Re-primed cleanly; the pending hole is behind us now.
             self.resume_after = NO_GAP;
         }
-        let idx = Self::track_idx(track);
+        let idx = track.index();
         let mut out = (dts - self.base).max(0);
         if out <= self.last_out[idx] {
             out = self.last_out[idx] + 1;
         }
+        // Both audio tracks travel as one kind of RTMP message, whose timestamps are sent as
+        // the step from the last one: a step back between them would read as a 49-day jump.
+        let other = match track {
+            Track::Video => -1,
+            Track::Audio => self.last_out[Track::VodAudio.index()],
+            Track::VodAudio => self.last_out[Track::Audio.index()],
+        };
+        out = out.max(other);
         self.last_out[idx] = out;
         Some(out)
     }
@@ -1863,16 +1910,26 @@ async fn write_unit(
             let r = session.publish_video_data(v, at, false)?;
             write_client_results(stream, vec![r]).await?;
         }
-        if let Some(a) = headers.and_then(|h| h.audio.clone()) {
-            let r = session.publish_audio_data(a, at, false)?;
-            write_client_results(stream, vec![r]).await?;
-            timeline.audio_header_sent(out);
+        let vod_audio = headers
+            .filter(|_| status.vod_track)
+            .and_then(|h| h.vod_audio.clone());
+        for (track, header) in [
+            (Track::Audio, headers.and_then(|h| h.audio.clone())),
+            (Track::VodAudio, vod_audio),
+        ] {
+            if let Some(a) = header {
+                let r = session.publish_audio_data(a, at, false)?;
+                write_client_results(stream, vec![r]).await?;
+                timeline.audio_header_sent(track, out);
+            }
         }
     }
 
     let r = match unit.track {
         Track::Video => session.publish_video_data(unit.payload.clone(), at, false)?,
-        Track::Audio => session.publish_audio_data(unit.payload.clone(), at, false)?,
+        Track::Audio | Track::VodAudio => {
+            session.publish_audio_data(unit.payload.clone(), at, false)?
+        }
     };
     write_client_results(stream, vec![r]).await?;
     Ok(())
@@ -2081,6 +2138,54 @@ mod service_tests {
 // unit: socket, publish and writer faults injected at the relay seams, which cannot be triggered on demand.
 #[cfg(test)]
 mod tests {
+    // unit: a queue only fills behind a receiver stalled for seconds; the socket tests cover that.
+    #[tokio::test]
+    async fn room_for_the_vod_track_never_lengthens_the_streams_own_queue() {
+        use super::*;
+        use streamshift_core::{config::Config, engine::RelayEngine};
+        let pool = EgressPool::new(Arc::new(Shared::new(RelayEngine::new(&Config::default()))));
+        pool.set_targets(vec![TargetSpec {
+            orientation: Orientation::Landscape,
+            id: "twitch".into(),
+            name: "Twitch".into(),
+            url: "rtmp://127.0.0.1:9/app/fixture".into(),
+            enabled: false,
+            vod_track: true,
+        }])
+        .await
+        .unwrap();
+        for with_vod in [false, true] {
+            let (tx, mut rx) = mpsc::channel(QUEUE_CAP_WITH_VOD_TRACK);
+            let status = {
+                let mut targets = pool.targets.lock().await;
+                targets[0].tx = Some(tx);
+                targets[0].status.set_state(ST_LIVE);
+                targets[0].status.clone()
+            };
+            let before = status.dropped.load(Ordering::Relaxed);
+            let send = |track, dts| WireUnit {
+                track,
+                dts,
+                payload: Bytes::from_static(&[0; 8]),
+                is_key: false,
+                headers: None,
+            };
+            for dts in 0..QUEUE_CAP as i64 + 1 {
+                if with_vod && dts % 3 == 0 {
+                    pool.fan_out(&send(Track::VodAudio, dts)).await;
+                }
+                pool.fan_out(&send(Track::Video, dts)).await;
+            }
+            let mut stream = 0;
+            while let Ok(unit) = rx.try_recv() {
+                stream += usize::from(unit.track == Track::Video);
+            }
+            assert_eq!(stream, QUEUE_CAP, "with the VOD track: {with_vod}");
+            assert_eq!(status.dropped.load(Ordering::Relaxed) - before, 1);
+            assert_eq!(status.pending_vod.load(Ordering::Relaxed), 0);
+        }
+    }
+
     #[test]
     fn queued_keyframes_charge_their_retained_headers() {
         use super::*;
@@ -2094,6 +2199,7 @@ mod tests {
             headers: Some(Arc::new(HeaderPair {
                 video: Some(bytes.clone()),
                 audio: Some(bytes),
+                vod_audio: None,
                 metadata: None,
             })),
         };
@@ -2124,6 +2230,7 @@ mod tests {
             name: name.into(),
             url: "rtmp://127.0.0.1:9/app/fixture".into(),
             enabled: false,
+            vod_track: false,
         });
         pool.set_targets(specs.to_vec()).await.unwrap();
         let (slow_tx, mut slow_rx) = mpsc::channel(QUEUE_CAP);
@@ -2204,6 +2311,7 @@ mod tests {
                 name: "Synthetic sink".into(),
                 url: "rtmp://127.0.0.1:1/live/synthetic".into(),
                 enabled: false,
+                vod_track: false,
             };
             // A controlled writer boundary keeps the actual pump live without a network.
             let mut target = pool.spawn_target(spec.clone(), parse_rtmp_url(&spec.url).unwrap());
@@ -2304,6 +2412,7 @@ mod tests {
                 name: name.into(),
                 url: url.into(),
                 enabled,
+                vod_track: false,
             }
         }
 
@@ -2547,6 +2656,7 @@ mod tests {
             name: "fixture".into(),
             url: "rtmp://127.0.0.1:9/app/fixture".into(),
             enabled: true,
+            vod_track: false,
         }])
         .await
         .unwrap();
@@ -2991,7 +3101,7 @@ mod tests {
             5000,
             "the first frame after a skip leaves at once"
         );
-        timeline.audio_header_sent(4000);
+        timeline.audio_header_sent(Track::Audio, 4000);
         assert_eq!(timeline.map(Track::Audio, 3995, false), Some(4001));
         assert!(!timeline.needs_keyframe());
     }
@@ -3498,6 +3608,7 @@ mod tests {
             name: name.to_string(),
             url: url.to_string(),
             enabled: false,
+            vod_track: false,
         };
 
         pool.set_targets(vec![spec("Twitch", "rtmp://live.twitch.tv/app/secretkey")])

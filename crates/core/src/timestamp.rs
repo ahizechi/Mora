@@ -24,13 +24,6 @@ use crate::buffer::Track;
 /// per-splice A/V snap residual is accumulated by [`ResidualCarry`] for observability.
 pub const AAC_FRAME_MS_NOMINAL: i64 = 21;
 
-fn track_index(t: Track) -> usize {
-    match t {
-        Track::Video => 0,
-        Track::Audio => 1,
-    }
-}
-
 /// Output timestamps for one packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutTs {
@@ -46,7 +39,7 @@ pub struct OutTs {
 #[derive(Debug)]
 pub struct Rewriter {
     /// Last output DTS per track (`None` until the first packet of that track).
-    last_out: [Option<i64>; 2],
+    last_out: [Option<i64>; Track::COUNT],
     /// Current additive offset: `out_dts = src_dts + offset` (before the clamp).
     offset: i64,
     started: bool,
@@ -63,7 +56,7 @@ impl Rewriter {
     /// after a splice (e.g. 16–33 ms video, ~21 ms audio).
     pub fn new(video_frame_ms: i64, audio_frame_ms: i64) -> Self {
         Rewriter {
-            last_out: [None, None],
+            last_out: [None; Track::COUNT],
             offset: 0,
             started: false,
             video_frame_ms: video_frame_ms.max(1),
@@ -77,7 +70,7 @@ impl Rewriter {
     /// the next [`splice`](Self::splice) re-normalises so the new session's output DTS
     /// starts near 0 instead of continuing from the old (large) value.
     pub fn reset(&mut self) {
-        self.last_out = [None, None];
+        self.last_out = [None; Track::COUNT];
         self.offset = 0;
         self.started = false;
     }
@@ -85,17 +78,22 @@ impl Rewriter {
     fn frame_ms(&self, t: Track) -> i64 {
         match t {
             Track::Video => self.video_frame_ms,
-            Track::Audio => self.audio_frame_ms,
+            Track::Audio | Track::VodAudio => self.audio_frame_ms,
         }
     }
 
     /// Recompute the offset for a new segment. `*_first_src` are the first source DTS
     /// of the new segment on each track (the IDR's DTS for video; the snapped AAC
-    /// frame's DTS for audio). Either may be `None` if that track isn't present.
-    pub fn splice(&mut self, video_first_src: Option<i64>, audio_first_src: Option<i64>) {
+    /// frame's DTS for audio). Any may be `None` if that track isn't present.
+    pub fn splice(
+        &mut self,
+        video_first_src: Option<i64>,
+        audio_first_src: Option<i64>,
+        vod_first_src: Option<i64>,
+    ) {
         if !self.started {
             // First segment: normalise so the earliest track starts at output DTS 0.
-            let base = [video_first_src, audio_first_src]
+            let base = [video_first_src, audio_first_src, vod_first_src]
                 .into_iter()
                 .flatten()
                 .min();
@@ -112,8 +110,9 @@ impl Rewriter {
         for (t, first) in [
             (Track::Video, video_first_src),
             (Track::Audio, audio_first_src),
+            (Track::VodAudio, vod_first_src),
         ] {
-            if let (Some(last), Some(first)) = (self.last_out[track_index(t)], first) {
+            if let (Some(last), Some(first)) = (self.last_out[t.index()], first) {
                 let c = last - first + self.frame_ms(t);
                 cand = Some(cand.map_or(c, |prev| prev.max(c)));
             }
@@ -127,7 +126,7 @@ impl Rewriter {
     /// Rewrite one emitted packet. Applies the offset, then a defensive per-track
     /// monotonic clamp, and preserves CTS.
     pub fn rewrite(&mut self, track: Track, src_dts: i64, cts: i32) -> OutTs {
-        let i = track_index(track);
+        let i = track.index();
         let mut out_dts = src_dts + self.offset;
         if let Some(last) = self.last_out[i] {
             if out_dts <= last {
@@ -189,7 +188,7 @@ mod tests {
     #[test]
     fn first_segment_normalises_to_zero() {
         let mut rw = Rewriter::new(16, 21);
-        rw.splice(Some(5000), Some(5010));
+        rw.splice(Some(5000), Some(5010), None);
         assert_eq!(rw.rewrite(Track::Video, 5000, 0).dts, 0);
         assert_eq!(rw.rewrite(Track::Audio, 5010, 0).dts, 10);
     }
@@ -197,7 +196,7 @@ mod tests {
     #[test]
     fn cts_is_preserved() {
         let mut rw = Rewriter::new(16, 21);
-        rw.splice(Some(0), None);
+        rw.splice(Some(0), None, None);
         let out = rw.rewrite(Track::Video, 100, 33);
         assert_eq!(out.dts, 100);
         assert_eq!(out.pts, 133, "pts = dts + cts");
@@ -211,14 +210,14 @@ mod tests {
     #[test]
     fn max_offset_prevents_audio_going_backward() {
         let mut rw = Rewriter::new(16, 21);
-        rw.splice(Some(0), Some(0));
+        rw.splice(Some(0), Some(0), None);
         // End segment 1 with audio output *ahead* of video output.
         let last_v = rw.rewrite(Track::Video, 1000, 0).dts; // 1000
         let last_a = rw.rewrite(Track::Audio, 1010, 0).dts; // 1010
         assert_eq!((last_v, last_a), (1000, 1010));
 
         // Splice back: video IDR at src 500, audio snapped to 490 (nearest-not-after).
-        rw.splice(Some(500), Some(490));
+        rw.splice(Some(500), Some(490), None);
 
         // What a naïve VIDEO-ONLY offset would have produced for audio:
         let naive_video_offset = 1000 - 500 + 16; // 516
@@ -247,7 +246,7 @@ mod tests {
     #[test]
     fn add_delay_jump_back_keeps_both_tracks_monotonic() {
         let mut rw = Rewriter::new(16, 21);
-        rw.splice(Some(0), Some(0));
+        rw.splice(Some(0), Some(0), None);
         // Play forward to src ~2000.
         for d in (0..=2000).step_by(500) {
             rw.rewrite(Track::Video, d, 0);
@@ -256,7 +255,7 @@ mod tests {
         let last_v = rw.rewrite(Track::Video, 2000, 0).dts;
         let last_a = rw.rewrite(Track::Audio, 2000, 0).dts;
         // Add delay: jump the source back to 200 (replay).
-        rw.splice(Some(200), Some(200));
+        rw.splice(Some(200), Some(200), None);
         let v = rw.rewrite(Track::Video, 200, 0).dts;
         let a = rw.rewrite(Track::Audio, 200, 0).dts;
         assert!(
@@ -268,10 +267,10 @@ mod tests {
     #[test]
     fn remove_jump_forward_is_gapless_and_forward() {
         let mut rw = Rewriter::new(16, 21);
-        rw.splice(Some(0), Some(0));
+        rw.splice(Some(0), Some(0), None);
         let last_v = rw.rewrite(Track::Video, 1000, 0).dts; // 1000
                                                             // Remove delay: jump the source forward to 9000 (drop content).
-        rw.splice(Some(9000), None);
+        rw.splice(Some(9000), None, None);
         let v = rw.rewrite(Track::Video, 9000, 0).dts;
         // Output stays continuous (no forward jump/gap in the egress timeline)…
         assert_eq!(v, last_v + 16, "hard-cut is gapless in output DTS");
@@ -299,7 +298,7 @@ mod tests {
         };
         let mut rw = Rewriter::new(16, 21);
         let mut prev = [i64::MIN, i64::MIN];
-        rw.splice(Some(0), Some(0));
+        rw.splice(Some(0), Some(0), None);
         let mut src: i64 = 0;
         for _ in 0..2000 {
             // Emit a short run of interleaved packets within the segment.
@@ -320,7 +319,7 @@ mod tests {
             let jump = (rng() % 40_000) as i64 - 20_000;
             let vtarget = (src + jump).max(0);
             let atarget = vtarget - (rng() % 22) as i64; // ≤ vtarget (nearest-not-after)
-            rw.splice(Some(vtarget), Some(atarget));
+            rw.splice(Some(vtarget), Some(atarget), None);
             src = vtarget;
         }
         assert_eq!(

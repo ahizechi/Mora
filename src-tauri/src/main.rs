@@ -611,6 +611,7 @@ fn specs(list: &[Destination]) -> Vec<TargetSpec> {
             name: d.name.clone(),
             url: d.url.clone(),
             enabled: d.enabled,
+            vod_track: streamshift_relay::egress::takes_vod_track(&d.url),
         })
         .collect()
 }
@@ -631,6 +632,7 @@ async fn runtime_specs(state: &AppState, list: &[Destination]) -> Vec<TargetSpec
                     url,
                     enabled: true,
                     orientation: d.video(),
+                    vod_track: false,
                 });
             }
         }
@@ -4744,6 +4746,32 @@ mod tests {
         );
         vertical.orientation = "unknown".into();
         assert!(validate_destinations(&[vertical]).is_err());
+    }
+
+    #[test]
+    fn only_twitch_outputs_take_the_vod_track() {
+        for (url, takes) in [
+            ("rtmp://live.twitch.tv/app/key", true),
+            (
+                "rtmps://ingest.global-contribute.live-video.net:443/app/key",
+                true,
+            ),
+            ("rtmp://lhr08.contribute.live-video.net/app/key", true),
+            ("rtmp://a.rtmp.youtube.com/live2/key", false),
+            (
+                "rtmps://fa723fc1b171.global-contribute.live-video.net:443/app/key",
+                false,
+            ),
+            ("rtmp://push.tiktokcdn.example.com/stage/key", false),
+            ("rtmp://twitch.tv.example.com/app/key", false),
+            ("rtmp://192.168.1.20/live/key", false),
+        ] {
+            let output: Destination = serde_json::from_value(
+                serde_json::json!({"id":"x","name":"Twitch","url":url,"enabled":true}),
+            )
+            .unwrap();
+            assert_eq!(specs(&[output])[0].vod_track, takes, "{url}");
+        }
     }
 
     #[test]

@@ -90,7 +90,7 @@ pub fn ingest_from_tag(tag: &FlvTag) -> Result<Option<Ingest>> {
         },
         TAG_AUDIO => match flv::parse_audio_tag(&tag.body) {
             Ok(a) => Ok(Some(Ingest {
-                track: Track::Audio,
+                track: a.track,
                 kind: if a.is_sequence_header() {
                     PacketKind::AudioSeqHeader
                 } else {
@@ -116,7 +116,7 @@ pub fn out_tag_header(out: &OutPacket) -> (u8, u32) {
         PacketKind::AudioSeqHeader => TAG_AUDIO,
         PacketKind::Media => match out.track {
             Track::Video => TAG_VIDEO,
-            Track::Audio => TAG_AUDIO,
+            Track::Audio | Track::VodAudio => TAG_AUDIO,
         },
     };
     (tag_type, out.dts.max(0) as u32)
@@ -424,7 +424,7 @@ mod tests {
                 let tt = match (u.kind, u.track) {
                     (PacketKind::Metadata, _) => TAG_SCRIPT,
                     (_, Track::Video) => TAG_VIDEO,
-                    (_, Track::Audio) => TAG_AUDIO,
+                    (_, Track::Audio | Track::VodAudio) => TAG_AUDIO,
                 };
                 w.write_tag(tt, u.dts as u32, &u.payload).unwrap();
             }
